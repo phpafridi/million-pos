@@ -22,6 +22,9 @@ export type OrderWithDetails = {
   loyalty_points_redeemed: number
   loyalty_discount_amount: number
   payment_method: string
+  payment_account_label: string | null
+  payment_txn_id: string | null
+  note: string
   grand_total: number
   order_status: number
   details: {
@@ -86,6 +89,9 @@ export default async function FetchOrderById(orderId: number): Promise<OrderWith
       loyalty_points_redeemed: order.loyalty_points_redeemed,
       loyalty_discount_amount: Number(order.loyalty_discount_amount),
       payment_method: order.payment_method,
+      payment_account_label: order.payment_account_label ?? null,
+      payment_txn_id: order.payment_txn_id ?? null,
+      note: order.note ?? '',
       grand_total: Number(order.grand_total), // Convert Decimal to number
       order_status: order.order_status,
       details: order.details.map(detail => ({

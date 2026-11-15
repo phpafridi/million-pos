@@ -5,6 +5,7 @@ import { getShopScope, scopeShopIdForWrite } from '@/lib/getShopScope'
 import { logActivity } from '@/lib/auditLog'
 import { nextOrderNumber, nextInvoiceNumber } from '@/lib/documentNumbers'
 import { getServerSession } from 'next-auth'
+import { paymentAccountLabel } from '@/lib/paymentAccountLabel'
 import { authOptions } from '@/lib/auth'
 
 type OrderItem = {
@@ -18,7 +19,10 @@ type OrderPayload = {
   sales_person: string
   customer_id: number
   sale_ref: string
-  payment_method: 'cash' | 'cheque' | 'card' | 'easypaisa' | 'pending'
+  payment_method: 'cash' | 'cheque' | 'card' | 'easypaisa' | 'bank' | 'pending'
+  payment_account_id?: number | null  // easypaisa / bank: shop account that received the money
+  payment_txn_id?: string             // easypaisa / bank transaction ID (optional)
+  note?: string                       // free-text notes on the sale
   paid_amount: number
   points_redeemed?: number
   discount: number
@@ -47,6 +51,25 @@ export async function AddOrder(payload: OrderPayload) {
     const shopId = scope.isSuperAdmin && payload.shop_id_override
       ? payload.shop_id_override
       : scopeShopIdForWrite(scope)
+
+    // Easypaisa / bank: the account must be one of THIS shop's active
+    // accounts of that type — never trust an id from the browser blindly.
+    let paymentAccountId: number | null = null
+    let paymentAccountText: string | null = null
+    if ((payment_method === 'easypaisa' || payment_method === 'bank') && payload.payment_account_id) {
+      const acc = await prisma.tbl_payment_account.findFirst({
+        where: { account_id: Number(payload.payment_account_id), shop_id: shopId, type: payment_method, is_active: true },
+      })
+      if (!acc) {
+        return { success: false, message: 'The selected payment account is no longer available. Pick another account and try again.' }
+      }
+      paymentAccountId = acc.account_id
+      paymentAccountText = paymentAccountLabel(acc)
+    }
+    const paymentTxnId = (payment_method === 'easypaisa' || payment_method === 'bank')
+      ? (String(payload.payment_txn_id || '').trim().slice(0, 100) || null)
+      : null
+    const saleNote = String(payload.note || '').trim().slice(0, 2000)
 
     // ── 1. Fetch customer ────────────────────────────────────────────────────
     const customer = await prisma.tbl_customer.findUnique({
@@ -128,13 +151,13 @@ export async function AddOrder(payload: OrderPayload) {
         customer_phone, customer_address, shipping_address,
         sub_total, discount, discount_amount, loyalty_points_redeemed, loyalty_discount_amount, total_tax, grand_total,
         payment_method, payment_ref, order_status, note, sales_person,
-        order_date
+        order_date, payment_account_id, payment_account_label, payment_txn_id
       ) VALUES (
         ${shopId}, ${orderNo}, ${orderNumber}, ${custId}, ${custName}, ${custEmail},
         ${custPhone}, ${custAddress}, ${custAddress},
         ${subtotal}, ${discount}, ${discountAmount}, ${pointsToDeduct}, ${loyaltyDiscountAmount}, 0, ${subtotal - discountAmount},
-        ${payment_method}, ${sale_ref}, ${orderStatus}, '', ${sales_person || 'Unknown'},
-        ${orderDate}
+        ${payment_method}, ${sale_ref}, ${orderStatus}, ${saleNote}, ${sales_person || 'Unknown'},
+        ${orderDate}, ${paymentAccountId}, ${paymentAccountText}, ${paymentTxnId}
       )
     `
 

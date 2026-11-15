@@ -39,6 +39,9 @@ type OrderData = {
   loyalty_points_redeemed: number
   loyalty_discount_amount: number
   payment_method: string
+  payment_account_label: string | null
+  payment_txn_id: string | null
+  note: string
   datetime: string
   order_status: number
   details: OrderDetail[]
@@ -177,6 +180,9 @@ export default function ViewInvoice({ id, isOrder }: Props) {
         loyalty_points_redeemed: o.loyalty_points_redeemed,
         loyalty_discount_amount: o.loyalty_discount_amount,
         payment_method: o.payment_method,
+        payment_account_label: o.payment_account_label ?? null,
+        payment_txn_id: o.payment_txn_id ?? null,
+        note: o.note ?? '',
         datetime: new Date(o.order_date).toLocaleString(),
         details,
         grand_total: o.grand_total,
@@ -292,6 +298,18 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                 </div>
 
                 <div className="box-background" style={{ padding: 24 }}>
+                  {/* Staff-only payment details — outside the printable area,
+                      so they never appear on the A4 print, PDF or receipt. */}
+                  {(order.payment_account_label || order.payment_txn_id || order.note) && (
+                    <div style={{ background: '#f4f8fb', border: '1px solid #d6e4ef', borderRadius: 4, padding: '10px 14px', marginBottom: 16, fontSize: 13 }}>
+                      <div style={{ fontWeight: 600, marginBottom: 4, color: '#31708f' }}>
+                        <i className="fa fa-lock" style={{ marginRight: 6 }} />Payment details <span style={{ fontWeight: 400, color: '#888', fontSize: 11 }}>(not printed)</span>
+                      </div>
+                      {order.payment_account_label && <div><strong>Received in:</strong> {order.payment_account_label}</div>}
+                      {order.payment_txn_id && <div><strong>Transaction ID:</strong> {order.payment_txn_id}</div>}
+                      {order.note && <div style={{ whiteSpace: 'pre-wrap' }}><strong>Notes:</strong> {order.note}</div>}
+                    </div>
+                  )}
                   <div id="printableArea">
                     {companyLogo && (
                       <div className="text-center" style={{ marginBottom: 12 }}>

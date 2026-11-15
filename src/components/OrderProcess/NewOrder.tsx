@@ -12,6 +12,7 @@ import { useNotifications } from '../store/useNotifications'
 import { toast } from 'sonner'
 import PrintReceipt from '../Print/PrintReceipt'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
+import { FetchPaymentAccounts, PaymentAccount } from '../settings/actions/PaymentAccountActions'
 import SearchableSelect from '../shared/SearchableSelect'
 import DraftBanner from '../shared/DraftBanner'
 import { useDraft } from '@/lib/useDraft'
@@ -169,6 +170,10 @@ export default function NewSale() {
   const [processWithoutPayment, setProcessWithoutPayment] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('cash')
   const [saleRef, setSaleRef]           = useState('')
+  const [saleNote, setSaleNote]         = useState('')
+  const [paymentAccounts, setPaymentAccounts] = useState<PaymentAccount[]>([])
+  const [paymentAccountId, setPaymentAccountId] = useState<number | null>(null)
+  const [paymentTxnId, setPaymentTxnId] = useState('')
   const [saleDate, setSaleDate]         = useState(localDateString())
   const [loading, setLoading]           = useState(false)
   const [error, setError]               = useState<string | null>(null)
@@ -472,7 +477,8 @@ export default function NewSale() {
   const draftValue = useMemo(() => ({
     cart, customerId: selectedCustomer?.customer_id ?? 0,
     paidAmount, customDiscount, isDiscountEnabled, processWithoutPayment, paymentMethod, saleRef,
-  }), [cart, selectedCustomer?.customer_id, paidAmount, customDiscount, isDiscountEnabled, processWithoutPayment, paymentMethod, saleRef])
+    saleNote, paymentAccountId, paymentTxnId,
+  }), [cart, selectedCustomer?.customer_id, paidAmount, customDiscount, isDiscountEnabled, processWithoutPayment, paymentMethod, saleRef, saleNote, paymentAccountId, paymentTxnId])
   const draft = useDraft(draftKey, draftValue, cart.length === 0)
 
   const resumeDraft = () => {
@@ -492,8 +498,27 @@ export default function NewSale() {
     setProcessWithoutPayment(Boolean(d.processWithoutPayment))
     if (d.paymentMethod) setPaymentMethod(d.paymentMethod)
     setSaleRef(d.saleRef ?? '')
+    setSaleNote(d.saleNote ?? '')
+    setPaymentTxnId(d.paymentTxnId ?? '')
+    if (d.paymentAccountId) setPaymentAccountId(d.paymentAccountId)
     setSelectedCartRow(0)
   }
+
+  // ── payment accounts (Easypaisa / bank) ───────────────────────────────────
+  useEffect(() => {
+    FetchPaymentAccounts(activeShopId).then(setPaymentAccounts).catch(() => setPaymentAccounts([]))
+  }, [activeShopId])
+  const usesAccount = paymentMethod === 'easypaisa' || paymentMethod === 'bank'
+  const accountsForMethod = paymentAccounts.filter(a => a.type === paymentMethod)
+  // Pre-select the default account whenever the method (or the list) changes.
+  useEffect(() => {
+    if (!usesAccount) { setPaymentAccountId(null); return }
+    setPaymentAccountId(prev => {
+      if (prev && accountsForMethod.some(a => a.account_id === prev)) return prev
+      return (accountsForMethod.find(a => a.is_default) ?? accountsForMethod[0])?.account_id ?? null
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paymentMethod, paymentAccounts])
 
   // ── keyboard handler ──────────────────────────────────────────────────────
 
@@ -577,6 +602,8 @@ export default function NewSale() {
     setSelectedCustomer(walkinReset ?? { customer_id: 0, customer_name: 'Walking Client', discount: 0 })
     setProcessWithoutPayment(false)
     setSaleRef('')
+    setSaleNote('')
+    setPaymentTxnId('')
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -596,6 +623,9 @@ export default function NewSale() {
         points_redeemed: pointsToRedeem,
         sale_ref: saleRef || `WalkIn-${Date.now()}`,
         payment_method: paymentMethod as any,
+        payment_account_id: usesAccount ? paymentAccountId : null,
+        payment_txn_id: usesAccount ? paymentTxnId.trim() : '',
+        note: saleNote.trim(),
         paid_amount: processWithoutPayment ? 0 : paid,
         discount: discountAmt,
         sale_date: dateWithCurrentTime(saleDate),
@@ -1258,6 +1288,7 @@ export default function NewSale() {
                     { val: 'cash',       icon: 'fa-money', label: 'Cash' },
                     { val: 'card',       icon: 'fa-credit-card', label: 'Card' },
                     { val: 'easypaisa', icon: 'fa-mobile', label: 'Easypaisa' },
+                    { val: 'bank',      icon: 'fa-university', label: 'Bank' },
                     { val: 'cheque',    icon: 'fa-file-text', label: 'Cheque' },
                     { val: 'pending',   icon: 'fa-clock-o', label: 'Pending' },
                   ].map(pm => (
@@ -1273,6 +1304,32 @@ export default function NewSale() {
                   ))}
                 </div>
               </div>
+
+              {/* ── Account the money goes into (Easypaisa / bank) ── */}
+              {usesAccount && (
+                <div className="pos-right-section">
+                  <div className="pos-section-title">Receive into account</div>
+                  {accountsForMethod.length === 0 ? (
+                    <div style={{ fontSize: 12, color: '#b45309' }}>
+                      No {paymentMethod === 'bank' ? 'bank' : 'Easypaisa'} account added yet.{' '}
+                      <Link href="/dashboard/settings/business-profile?tab=payment">Add one in Settings › Business Profile › Payment Accounts</Link>
+                    </div>
+                  ) : (
+                    <select className="form-control input-sm" value={paymentAccountId ?? ''}
+                      onChange={e => setPaymentAccountId(Number(e.target.value) || null)}>
+                      {accountsForMethod.map(a => (
+                        <option key={a.account_id} value={a.account_id}>
+                          {a.title} · {a.account_no}{a.is_default ? ' (default)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <input type="text" className="form-control input-sm" style={{ marginTop: 6 }} maxLength={100}
+                    placeholder="Transaction ID (optional)" value={paymentTxnId}
+                    onChange={e => setPaymentTxnId(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() /* don't complete the sale by accident */ }} />
+                </div>
+              )}
 
               {/* ── Paid Amount ── */}
               {paymentMethod !== 'pending' && (
@@ -1310,6 +1367,14 @@ export default function NewSale() {
                   </div>
                 </div>
               )}
+
+              {/* ── Notes (shown on the order page, never printed) ── */}
+              <div className="pos-right-section">
+                <div className="pos-section-title">Notes</div>
+                <textarea className="form-control input-sm" rows={2} maxLength={2000}
+                  placeholder="Customer will collect tomorrow" value={saleNote}
+                  onChange={e => setSaleNote(e.target.value)} />
+              </div>
 
               {error && (
                 <div style={{ margin: '0 14px 8px', background: '#2d0f0f', border: '1px solid #7f2020', borderRadius: 6, padding: '8px 12px', color: '#e74c3c', fontSize: 12 }}>

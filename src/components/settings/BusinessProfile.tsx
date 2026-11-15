@@ -5,8 +5,14 @@ import { GetBusinessProfile } from "./actions/GetBusinessProfile";
 
 import { toast } from "sonner"; // ✅ import toast
 import { uploadSizeError } from "@/lib/uploadLimits";
+import ManagePaymentAccounts from './ManagePaymentAccounts'
 
 export default function BusinessProfile() {
+  const [tab, setTab] = useState<'general' | 'payment'>('general');
+  // ?tab=payment opens the Payment Accounts tab directly (link from the sale screen).
+  useEffect(() => {
+    try { if (new URLSearchParams(window.location.search).get('tab') === 'payment') setTab('payment') } catch { /* ignore */ }
+  }, []);
   const [form, setForm] = useState({
     company_name: "",
     company_email: "",
@@ -106,9 +112,27 @@ export default function BusinessProfile() {
           <div className="col-md-12">
             <div className="box box-primary">
               <div className="box-header box-header-background with-border">
-                <h3 className="box-title">General Settings</h3>
+                <h3 className="box-title">{tab === 'payment' ? 'Payment Accounts' : 'General Settings'}</h3>
               </div>
 
+              <ul className="nav nav-tabs" style={{ padding: '8px 10px 0' }}>
+                <li className={tab === 'general' ? 'active' : ''}>
+                  <a href="#" onClick={(e) => { e.preventDefault(); setTab('general') }}>
+                    <i className="fa fa-building" style={{ marginRight: 6 }} />General Settings
+                  </a>
+                </li>
+                <li className={tab === 'payment' ? 'active' : ''}>
+                  <a href="#" onClick={(e) => { e.preventDefault(); setTab('payment') }}>
+                    <i className="fa fa-university" style={{ marginRight: 6 }} />Payment Accounts
+                  </a>
+                </li>
+              </ul>
+
+              {tab === 'payment' ? (
+                <div style={{ padding: 15 }}>
+                  <ManagePaymentAccounts />
+                </div>
+              ) : (
               <form onSubmit={handleSubmit}>
                 <div className="row">
                   <div className="col-md-8 col-sm-12 col-xs-12">
@@ -223,6 +247,7 @@ export default function BusinessProfile() {
                   </button>
                 </div>
               </form>
+              )}
             </div>
           </div>
         </div>

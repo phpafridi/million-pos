@@ -29,6 +29,8 @@ export type ReturnPayload = {
   refund_method?: 'cash' | 'card' | 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'store_credit'
   returned_items: ReturnItem[]
   exchange_items?: ExchangeItem[]
+  // Exchange only: discount (Rs) on the replacement items
+  exchange_discount?: number
   note?: string
   processed_by: string
 }
@@ -41,15 +43,23 @@ export async function ProcessReturn(payload: ReturnPayload) {
       throw new Error('No return items specified')
     }
 
+    const rawDiscount = Number(payload.exchange_discount ?? 0)
+    if (!Number.isFinite(rawDiscount) || rawDiscount < 0) throw new Error('Enter a valid discount')
+    const exchangeDiscount = return_type === 'exchange' ? Math.round(rawDiscount * 100) / 100 : 0
+
     if (return_type === 'exchange') {
       if (!exchange_items || exchange_items.length === 0) {
         throw new Error('Exchange items are required for exchange return type')
       }
       const returnTotal   = returned_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
       const exchangeTotal = exchange_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
-      if (Math.abs(returnTotal - exchangeTotal) > returnTotal * 0.05 + 1) {
+      if (exchangeDiscount > exchangeTotal) {
+        throw new Error('The discount is more than the exchange items are worth')
+      }
+      const exchangeNet = exchangeTotal - exchangeDiscount
+      if (Math.abs(returnTotal - exchangeNet) > returnTotal * 0.05 + 1) {
         throw new Error(
-          `Exchange value mismatch: returned ${returnTotal.toFixed(2)} vs exchange ${exchangeTotal.toFixed(2)}`
+          `Exchange value mismatch: returned ${returnTotal.toFixed(2)} vs exchange ${exchangeNet.toFixed(2)}${exchangeDiscount ? ` after ${exchangeDiscount.toFixed(2)} discount` : ''}`
         )
       }
     }
@@ -89,6 +99,7 @@ export async function ProcessReturn(payload: ReturnPayload) {
         order_id,
         return_type,
         refund_method: return_type === 'payment' ? (refund_method || 'cash') : null,
+        exchange_discount: exchangeDiscount,
         note: note || '',
         processed_by,
       },
@@ -203,6 +214,7 @@ export async function FetchReturnByOrder(order_id: number) {
     return returns.map(r => ({
       ...r,
       return_date: r.return_date.toISOString(),
+      exchange_discount: Number(r.exchange_discount ?? 0),
       items: r.items.map(item => ({
         ...item,
         qty:        Number(item.qty),
@@ -236,6 +248,7 @@ export async function FetchAllReturns() {
     return returns.map(r => ({
       ...r,
       return_date: r.return_date.toISOString(),
+      exchange_discount: Number(r.exchange_discount ?? 0),
       order: { ...r.order, grand_total: Number(r.order.grand_total) },
       items: r.items.map(item => ({
         ...item,

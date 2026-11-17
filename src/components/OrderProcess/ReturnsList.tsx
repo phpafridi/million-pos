@@ -11,6 +11,7 @@ type ReturnRecord = {
   return_id: number
   return_no: number
   return_type: string
+  exchange_discount: number
   return_date: string
   note: string | null
   processed_by: string
@@ -36,6 +37,7 @@ export default function ReturnsList() {
           return_id: r.return_id,
           return_no: r.return_no,
           return_type: r.return_type,
+          exchange_discount: Number(r.exchange_discount ?? 0),
           return_date: typeof r.return_date === 'string' ? r.return_date : r.return_date.toISOString(),
           note: r.note,
           processed_by: r.processed_by,
@@ -144,6 +146,9 @@ export default function ReturnsList() {
                         {r.return_type === 'payment'
                           ? <span className="label label-danger">Refund</span>
                           : <span className="label label-info">Exchange</span>}
+                        {r.return_type !== 'payment' && r.exchange_discount > 0 && (
+                          <div style={{ fontSize: 11, color: '#5b21b6', marginTop: 2 }}>Discount {r.exchange_discount.toFixed(2)}</div>
+                        )}
                       </td>
                       <td>{new Date(r.return_date).toLocaleDateString()}</td>
                       <td>

@@ -16,7 +16,8 @@ export type ReturnHistoryRow = {
   returned: { name: string; code: string; qty: number; value: number }[]
   given: { name: string; code: string; qty: number; value: number }[]
   method: string | null
-  amount: number        // refund: money given back · exchange: price difference (new − returned)
+  amount: number        // refund: money given back · exchange: price difference (new − discount − returned)
+  discount: number      // exchange: discount given (Rs) · refund: sale discount share kept back (list − refunded)
   processed_by: string
   note: string
 }
@@ -65,6 +66,8 @@ export async function FetchReturnHistory(startDate: string, endDate: string, typ
       const given = r.items.filter(i => i.item_type === 'exchange').map(map)
       const retVal = returned.reduce((s, i) => s + i.value, 0)
       const givenVal = given.reduce((s, i) => s + i.value, 0)
+      const listed = r.items.filter(i => i.item_type === 'returned').reduce((s, i) => s + Number(i.sub_total), 0)
+      const discount = isRefund ? r2(listed - retVal) : r2(Number(r.exchange_discount ?? 0))
       return {
         return_id: r.return_id,
         return_no: `RET-${r.return_no}`,
@@ -77,7 +80,8 @@ export async function FetchReturnHistory(startDate: string, endDate: string, typ
         returned,
         given,
         method: isRefund ? (METHOD[r.refund_method || 'cash'] || r.refund_method || 'Cash') : null,
-        amount: r2(isRefund ? retVal : givenVal - retVal),
+        amount: r2(isRefund ? retVal : givenVal - discount - retVal),
+        discount,
         processed_by: r.processed_by,
         note: r.note || '',
       }

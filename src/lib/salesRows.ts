@@ -9,8 +9,10 @@ export interface SalesRow {
   buyingCost: number
   sellingCost: number
   tax: number
-  discount: number
-  grandTotal: number   // NET: order total − refunded
+  discount: number     // order discount (kept share)
+  exchangeDiscount: number // discount given on exchanges (detail only — already inside exchangeDiff)
+  exchangeDiff: number // exchanges: given − discount − returned (+ customer paid extra)
+  grandTotal: number   // NET: order total − refunded + exchange difference
   refunded: number     // money refunded on this invoice (0 if none)
   profit: number
   shopName?: string
@@ -63,10 +65,13 @@ export async function buildSalesRows(startDate: string, endDate: string): Promis
     const refund = refunds.get(orderId)
     const refunded = refund?.amount ?? 0
     const gross = Number(inv.grand_total) || 0
-    const net = Math.max(0, Math.round((gross - refunded) * 100) / 100)
+    const exchangeDiscount = refund?.exchangeDiscount ?? 0
+    const exchangeDiff = refund?.exchangeDiff ?? 0
+    const afterRefund = Math.max(0, Math.round((gross - refunded) * 100) / 100)
+    const net = Math.max(0, Math.round((afterRefund + exchangeDiff) * 100) / 100)
 
     // Status 3 = refunded. Only keep it if part of the sale is still standing.
-    if (Number(inv.order_status) === 3 && (refunded <= 0 || net <= 0.005)) continue
+    if (Number(inv.order_status) === 3 && (refunded <= 0 || afterRefund <= 0.005)) continue
 
     const lines: SaleLine[] = (await prisma.$queryRaw<any[]>`
       SELECT product_id,
@@ -95,9 +100,11 @@ export async function buildSalesRows(startDate: string, endDate: string): Promis
       sellingCost: n.selling,
       tax: n.tax,
       discount,
+      exchangeDiscount,
+      exchangeDiff,
       grandTotal: net,
       refunded,
-      profit: n.selling - n.buying - discount,
+      profit: n.selling - n.buying - discount + exchangeDiff,
       shopName: inv.shop_name,
     })
   }

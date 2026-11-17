@@ -103,7 +103,7 @@ export default function ReturnHistory({ isSuperAdmin }: { isSuperAdmin: boolean 
                   <td><Link href={`/dashboard/order-process/invoice/${r.order_id}?isOrder=true`}>{r.invoice}</Link><div style={{ fontSize: 11, color: '#888' }}>{r.customer}</div></td>
                   {isSuperAdmin && <td style={{ fontSize: 12 }}>{r.shop}</td>}
                   <td style={{ fontSize: 12 }}>{itemList(r.returned)}</td>
-                  <td style={{ fontSize: 12 }}>{r.type === 'refund' ? <span style={{ color: '#888' }}>— {r.method}</span> : itemList(r.given)}</td>
+                  <td style={{ fontSize: 12 }}>{r.type === 'refund' ? <span style={{ color: '#888' }}>— {r.method}{r.discount > 0 && <div>Sale discount −{r.discount.toFixed(2)}</div>}</span> : <>{itemList(r.given)}{r.discount > 0 && <div style={{ color: '#888' }}>Discount −{r.discount.toFixed(2)}</div>}</>}</td>
                   <td style={{ fontWeight: 700, color: r.type === 'refund' ? '#b91c1c' : '#5b21b6', whiteSpace: 'nowrap' }}>
                     {r.type === 'exchange' && r.amount > 0 ? '+' : ''}{r.amount.toFixed(2)}
                   </td>

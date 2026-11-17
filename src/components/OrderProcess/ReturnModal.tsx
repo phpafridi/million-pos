@@ -31,6 +31,8 @@ type Props = {
   onClose: () => void
   onSuccess: () => void
   processedBy: string
+  /** Share of the list price the customer actually paid (order discount) — 1 when no discount. */
+  paidShare?: number
 }
 
 export default function ReturnModal({
@@ -41,6 +43,7 @@ export default function ReturnModal({
   onClose,
   onSuccess,
   processedBy,
+  paidShare = 1,
 }: Props) {
   const [returnType, setReturnType] = useState<'payment' | 'exchange'>('payment')
   const [refundMethod, setRefundMethod] = useState<'cash' | 'card' | 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'store_credit'>('cash')
@@ -49,6 +52,8 @@ export default function ReturnModal({
     { product_id: number; product_name: string; product_code: string; qty: number; unit_price: number }[]
   >([])
   const [exchangeSearch, setExchangeSearch] = useState('')
+  const [discountValue, setDiscountValue] = useState('')
+  const [discountMode, setDiscountMode] = useState<'rs' | 'pct'>('rs')
   const [note, setNote] = useState('')
   const [photoFiles, setPhotoFiles] = useState<File[]>([])
   const [loading, setLoading] = useState(false)
@@ -65,7 +70,17 @@ export default function ReturnModal({
     return sum + qty * d.selling_price
   }, 0)
 
+  // A discounted sale is refunded at what the customer actually paid.
+  const share = paidShare > 0 && paidShare < 1 ? paidShare : 1
+  const refundAmount = Math.round(returnTotal * share * 100) / 100
+  const saleDiscountShare = Math.round((returnTotal - refundAmount) * 100) / 100
+
   const exchangeTotal = exchangeItems.reduce((s, i) => s + i.qty * i.unit_price, 0)
+  // Discount on the replacement items (Rs, or % of the exchange total).
+  const discountInput = Math.max(0, Number(discountValue) || 0)
+  const exchangeDiscount = Math.min(exchangeTotal,
+    Math.round((discountMode === 'pct' ? exchangeTotal * Math.min(discountInput, 100) / 100 : discountInput) * 100) / 100)
+  const exchangeNet = exchangeTotal - exchangeDiscount
 
   const addExchangeItem = (product: AllProduct) => {
     setExchangeItems((prev) => [
@@ -113,10 +128,10 @@ export default function ReturnModal({
     }
 
     if (returnType === 'exchange') {
-      const diff = Math.abs(returnTotal - exchangeTotal)
+      const diff = Math.abs(returnTotal - exchangeNet)
       if (diff > returnTotal * 0.05 + 1) {
         toast.error(
-          `Amount mismatch: Return value is ${returnTotal.toFixed(2)} but exchange value is ${exchangeTotal.toFixed(2)}`
+          `Amount mismatch: Return value is ${returnTotal.toFixed(2)} but exchange value is ${exchangeNet.toFixed(2)}${exchangeDiscount ? ' after discount' : ''}`
         )
         return
       }
@@ -129,6 +144,7 @@ export default function ReturnModal({
       refund_method: returnType === 'payment' ? refundMethod : undefined,
       returned_items: returnedItems,
       exchange_items: returnType === 'exchange' ? exchangeItems : undefined,
+      exchange_discount: returnType === 'exchange' ? exchangeDiscount : 0,
       note,
       processed_by: processedBy,
     })
@@ -279,6 +295,20 @@ export default function ReturnModal({
                     <strong>{returnTotal.toFixed(2)}</strong>
                   </td>
                 </tr>
+                {returnType === 'payment' && saleDiscountShare > 0 && (
+                  <>
+                    <tr>
+                      <td colSpan={4} className="text-right" style={{ color: '#d9534f' }}>
+                        Less sale discount ({Math.round((1 - share) * 1000) / 10}% given on this order):
+                      </td>
+                      <td className="text-right" style={{ color: '#d9534f' }}>-{saleDiscountShare.toFixed(2)}</td>
+                    </tr>
+                    <tr>
+                      <td colSpan={4} className="text-right"><strong>Refund to Customer:</strong></td>
+                      <td className="text-right"><strong style={{ fontSize: 15 }}>{refundAmount.toFixed(2)}</strong></td>
+                    </tr>
+                  </>
+                )}
               </tfoot>
             </table>
 
@@ -376,14 +406,42 @@ export default function ReturnModal({
                         <td colSpan={3} className="text-right">
                           <strong>Exchange Total:</strong>
                         </td>
+                        <td className="text-right"><strong>{exchangeTotal.toFixed(2)}</strong></td>
+                        <td />
+                      </tr>
+                      <tr>
+                        <td colSpan={3} className="text-right" style={{ verticalAlign: 'middle' }}>
+                          <strong>Discount:</strong>
+                        </td>
+                        <td className="text-right">
+                          <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>
+                            <select className="form-control input-sm" style={{ width: 62 }} value={discountMode}
+                              onChange={(e) => setDiscountMode(e.target.value as 'rs' | 'pct')}>
+                              <option value="rs">Rs</option>
+                              <option value="pct">%</option>
+                            </select>
+                            <input type="number" min={0} step="any" className="form-control input-sm text-right" style={{ width: 90 }}
+                              placeholder="0" value={discountValue} onChange={(e) => setDiscountValue(e.target.value)} />
+                          </div>
+                          {exchangeDiscount > 0 && discountMode === 'pct' && (
+                            <small className="text-muted">− {exchangeDiscount.toFixed(2)}</small>
+                          )}
+                        </td>
+                        <td />
+                      </tr>
+                      <tr>
+                        <td colSpan={3} className="text-right">
+                          <strong>Exchange total after discount:</strong>
+                          <div style={{ fontSize: 11, color: '#888' }}>Returned value {returnTotal.toFixed(2)}</div>
+                        </td>
                         <td
                           className={`text-right font-bold ${
-                            Math.abs(exchangeTotal - returnTotal) > returnTotal * 0.05 + 1
+                            Math.abs(exchangeNet - returnTotal) > returnTotal * 0.05 + 1
                               ? 'text-danger'
                               : 'text-success'
                           }`}
                         >
-                          <strong>{exchangeTotal.toFixed(2)}</strong>
+                          <strong>{exchangeNet.toFixed(2)}</strong>
                         </td>
                         <td />
                       </tr>

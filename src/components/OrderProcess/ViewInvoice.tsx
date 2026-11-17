@@ -64,6 +64,7 @@ type ReturnRecord = {
   return_date: string
   note: string | null
   processed_by: string
+  exchange_discount?: number
   items: {
     return_item_id: number
     product_name: string
@@ -134,6 +135,8 @@ export default function ViewInvoice({ id, isOrder }: Props) {
         return_id: r.return_id,
         return_no: r.return_no,
         return_type: r.return_type,
+        refund_method: r.refund_method ?? null,
+        exchange_discount: Number(r.exchange_discount ?? 0),
         return_date: typeof r.return_date === 'string' ? r.return_date : r.return_date.toISOString(),
         note: r.note,
         processed_by: r.processed_by,
@@ -250,7 +253,21 @@ export default function ViewInvoice({ id, isOrder }: Props) {
   const refundedAmount = Math.round(refundShare * returns
     .filter(r => r.return_type === 'payment')
     .reduce((s, r) => s + r.items.filter(i => i.item_type === 'returned').reduce((a, i) => a + Number(i.sub_total), 0), 0) * 100) / 100
-  const netAfterRefund = Math.max(0, order.grand_total - refundedAmount)
+  // Refunds at list price, before taking off the sale's discount share.
+  const refundListed = Math.round(returns
+    .filter(r => r.return_type === 'payment')
+    .reduce((s, r) => s + r.items.filter(i => i.item_type === 'returned').reduce((a, i) => a + Number(i.sub_total), 0), 0) * 100) / 100
+  const listedOf = (r: ReturnRecord) => r.items.filter(i => i.item_type === 'returned').reduce((a, i) => a + Number(i.sub_total), 0)
+  // Exchanges: the sale changes only by the difference
+  //   new items − exchange discount − returned items
+  // (3000 returned, 5000 given, 2000 discount → 0, sale stays 3000).
+  const exchanges = returns.filter(r => r.return_type === 'exchange')
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  const exchReturned = r2(exchanges.reduce((s, r) => s + r.items.filter(i => i.item_type === 'returned').reduce((a, i) => a + Number(i.sub_total), 0), 0))
+  const exchGiven = r2(exchanges.reduce((s, r) => s + r.items.filter(i => i.item_type === 'exchange').reduce((a, i) => a + Number(i.sub_total), 0), 0))
+  const exchangeDiscount = r2(exchanges.reduce((s, r) => s + Number(r.exchange_discount ?? 0), 0))
+  const exchangeDiff = r2(exchGiven - exchangeDiscount - exchReturned)
+  const netAfterRefund = Math.max(0, r2(order.grand_total - refundedAmount + exchangeDiff))
   // A refund marks the whole order as status 3 even when only part of it came back.
   const isPartialRefund = order.order_status === 3 && refundedAmount > 0 && refundedAmount < order.grand_total - 0.005
 
@@ -395,10 +412,20 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                             )}
                             <tr style={{ borderTop: '2px solid #eee' }}><td><strong>Grand Total</strong></td><td className="text-right"><strong style={{ fontSize: 16 }}>{order.grand_total.toFixed(2)}</strong></td></tr>
                             {refundedAmount > 0 && (
+                              <tr><td style={{ color: '#d9403a' }}><i className="fa fa-undo" style={{ marginRight: 4 }}></i>Refunded{refundListed - refundedAmount > 0.005 && <div style={{ fontSize: 11, color: '#888' }}>items {refundListed.toFixed(2)} − sale discount {(refundListed - refundedAmount).toFixed(2)}</div>}</td><td className="text-right" style={{ color: '#d9403a' }}>-{refundedAmount.toFixed(2)}</td></tr>
+                            )}
+                            {exchanges.length > 0 && (
                               <>
-                                <tr><td style={{ color: '#d9403a' }}><i className="fa fa-undo" style={{ marginRight: 4 }}></i>Refunded</td><td className="text-right" style={{ color: '#d9403a' }}>-{refundedAmount.toFixed(2)}</td></tr>
-                                <tr style={{ borderTop: '2px solid #eee' }}><td><strong>Net Total</strong></td><td className="text-right"><strong style={{ fontSize: 16 }}>{netAfterRefund.toFixed(2)}</strong></td></tr>
+                                <tr><td style={{ color: '#5b21b6' }}><i className="fa fa-exchange" style={{ marginRight: 4 }}></i>Exchange: items returned</td><td className="text-right" style={{ color: '#5b21b6' }}>-{exchReturned.toFixed(2)}</td></tr>
+                                <tr><td style={{ color: '#5b21b6' }}>Exchange: new items</td><td className="text-right" style={{ color: '#5b21b6' }}>+{exchGiven.toFixed(2)}</td></tr>
+                                {exchangeDiscount > 0 && (
+                                  <tr><td style={{ color: '#5b21b6' }}>Exchange Discount</td><td className="text-right" style={{ color: '#5b21b6' }}>-{exchangeDiscount.toFixed(2)}</td></tr>
+                                )}
+                                <tr><td style={{ color: '#5b21b6' }}><strong>Exchange Difference</strong></td><td className="text-right" style={{ color: '#5b21b6' }}><strong>{exchangeDiff > 0 ? '+' : ''}{exchangeDiff.toFixed(2)}</strong></td></tr>
                               </>
+                            )}
+                            {(refundedAmount > 0 || exchanges.length > 0) && (
+                              <tr style={{ borderTop: '2px solid #eee' }}><td><strong>Net Total</strong></td><td className="text-right"><strong style={{ fontSize: 16 }}>{netAfterRefund.toFixed(2)}</strong></td></tr>
                             )}
                           </tbody>
                         </table>
@@ -412,7 +439,7 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                         </strong>
                         {returns.map((r) => (
                           <div key={r.return_id} style={{ marginTop: 6, background: '#fff8f8', border: '1px solid #f5c6cb', borderRadius: 4, padding: '4px 10px', fontSize: 13 }}>
-                            <strong>RET-{r.return_no}</strong> — {r.return_type === 'payment' ? `Payment Refund ${(refundShare * r.items.filter(i => i.item_type === 'returned').reduce((a, i) => a + Number(i.sub_total), 0)).toFixed(2)}` : 'Exchange'} — {new Date(r.return_date).toLocaleDateString()} — by {r.processed_by}
+                            <strong>RET-{r.return_no}</strong> — {r.return_type === 'payment' ? `Payment Refund ${(refundShare * listedOf(r)).toFixed(2)}${refundShare < 1 && listedOf(r) > 0 ? ` (items ${listedOf(r).toFixed(2)} − sale discount ${(listedOf(r) * (1 - refundShare)).toFixed(2)})` : ''}` : `Exchange${Number(r.exchange_discount) > 0 ? ` (discount ${Number(r.exchange_discount).toFixed(2)})` : ''}`} — {new Date(r.return_date).toLocaleDateString()} — by {r.processed_by}
                             {r.note && <span className="text-muted"> | Note: {r.note}</span>}
                           </div>
                         ))}
@@ -447,7 +474,17 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                   {returns.map((r) => (
                     <tr key={r.return_id}>
                       <td>RET-{r.return_no}</td>
-                      <td>{r.return_type === 'payment' ? <span className="label label-danger">Refund</span> : <span className="label label-info">Exchange</span>}</td>
+                      <td>
+                        {r.return_type === 'payment' ? <span className="label label-danger">Refund</span> : <span className="label label-info">Exchange</span>}
+                        {r.return_type === 'payment' && (
+                          <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>
+                            {(listedOf(r) * refundShare).toFixed(2)}{refundShare < 1 && listedOf(r) > 0 ? ` (sale discount ${(listedOf(r) * (1 - refundShare)).toFixed(2)})` : ''}
+                          </div>
+                        )}
+                        {r.return_type !== 'payment' && Number(r.exchange_discount) > 0 && (
+                          <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>Discount {Number(r.exchange_discount).toFixed(2)}</div>
+                        )}
+                      </td>
                       <td>{new Date(r.return_date).toLocaleDateString()}</td>
                       <td>{r.processed_by}</td>
                       <td>{r.items.filter((i) => i.item_type === 'returned').length} item(s)</td>
@@ -470,6 +507,7 @@ export default function ViewInvoice({ id, isOrder }: Props) {
           orderNo={Number(order.order_no)}
           orderDetails={rawDetails}
           allProducts={allProducts}
+          paidShare={refundShare}
           processedBy={session?.user?.name || session?.user?.email || 'Staff'}
           onClose={() => setShowReturnModal(false)}
           onSuccess={async () => {
@@ -491,12 +529,14 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                 return_no: showReturnInvoice.return_no,
                 return_type: showReturnInvoice.return_type as 'payment' | 'exchange',
                 refund_method: showReturnInvoice.refund_method,
+                paid_share: refundShare,
                 return_date: showReturnInvoice.return_date,
                 order_no: Number(order.order_no),
                 customer_name: order.customer_name,
                 customer_phone: order.customer_phone,
                 processed_by: showReturnInvoice.processed_by,
                 note: showReturnInvoice.note || undefined,
+                exchange_discount: Number(showReturnInvoice.exchange_discount ?? 0),
                 items: showReturnInvoice.items.map(i => ({ ...i, item_type: i.item_type as 'exchange' | 'returned' })),
 
                 companyName,
@@ -530,11 +570,18 @@ export default function ViewInvoice({ id, isOrder }: Props) {
         isReprint={true}
         refund={refundedAmount > 0 ? {
           amount: refundedAmount,
+          listAmount: refundListed,
           items: returns
             .filter(r => r.return_type === 'payment')
             .flatMap(r => r.items.filter(i => i.item_type === 'returned'))
-            .map(i => ({ product_name: i.product_name, qty: Number(i.qty), amount: Math.round(Number(i.sub_total) * refundShare * 100) / 100 })),
+            .map(i => ({ product_name: i.product_name, qty: Number(i.qty), amount: Number(i.sub_total) })),
         } : undefined}
+        exchanges={returns.filter(r => r.return_type === 'exchange').map(r => ({
+          return_no: r.return_no,
+          returned: r.items.filter(i => i.item_type === 'returned').map(i => ({ product_name: i.product_name, qty: Number(i.qty), amount: Number(i.sub_total) })),
+          given: r.items.filter(i => i.item_type === 'exchange').map(i => ({ product_name: i.product_name, qty: Number(i.qty), amount: Number(i.sub_total) })),
+          discount: Number(r.exchange_discount ?? 0),
+        }))}
       />
     </div>
   )

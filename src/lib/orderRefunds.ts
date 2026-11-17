@@ -14,7 +14,17 @@ export { paidShare }
 // discount, the customer never paid that full price, so the money value of a
 // refund is scaled by (what was paid ÷ price before discount). Example from
 // live data: 2600 item, 2500 discount, customer paid 100 → refund worth 100.
-export type OrderRefund = { amount: number; qtyByProduct: Map<number, number> }
+// An exchange moves no money, but it can carry a discount on the replacement
+// items (tbl_return.exchange_discount), used to balance the swap. The sale's
+// value changes only by the exchange DIFFERENCE:
+//   given items − exchange discount − returned items
+// e.g. 3000 returned, 5000 given, 2000 discount → difference 0, sale still 3000.
+export type OrderRefund = {
+  amount: number
+  qtyByProduct: Map<number, number>
+  exchangeDiscount: number   // shown as detail only
+  exchangeDiff: number       // + customer paid extra · − customer got money back
+}
 
 export async function getRefundsByOrder(orderIds: number[]): Promise<Map<number, OrderRefund>> {
   const map = new Map<number, OrderRefund>()
@@ -22,24 +32,35 @@ export async function getRefundsByOrder(orderIds: number[]): Promise<Map<number,
   for (let i = 0; i < ids.length; i += 1000) {
     const chunk = ids.slice(i, i + 1000)
     const returns = await prisma.tbl_return.findMany({
-      where: { order_id: { in: chunk }, return_type: 'payment' },
+      where: { order_id: { in: chunk }, return_type: { in: ['payment', 'exchange'] } },
       select: {
         order_id: true,
+        return_type: true,
+        exchange_discount: true,
         order: { select: { grand_total: true, sub_total: true } },
-        items: { where: { item_type: 'returned' }, select: { product_id: true, qty: true, sub_total: true } },
+        items: { select: { product_id: true, qty: true, sub_total: true, item_type: true } },
       },
     })
     for (const r of returns) {
-      const cur = map.get(r.order_id) ?? { amount: 0, qtyByProduct: new Map<number, number>() }
+      const cur = map.get(r.order_id) ?? { amount: 0, qtyByProduct: new Map<number, number>(), exchangeDiscount: 0, exchangeDiff: 0 }
+      if (r.return_type === 'exchange') {
+        const disc = Number(r.exchange_discount ?? 0)
+        const given = r.items.filter(i => i.item_type === 'exchange').reduce((s, i) => s + Number(i.sub_total), 0)
+        const back = r.items.filter(i => i.item_type === 'returned').reduce((s, i) => s + Number(i.sub_total), 0)
+        cur.exchangeDiscount += disc
+        cur.exchangeDiff += given - disc - back
+        map.set(r.order_id, cur)
+        continue
+      }
       const share = paidShare(Number(r.order.grand_total), Number(r.order.sub_total))
-      for (const it of r.items) {
+      for (const it of r.items.filter(i => i.item_type === 'returned')) {
         cur.amount += Number(it.sub_total) * share
         cur.qtyByProduct.set(it.product_id, (cur.qtyByProduct.get(it.product_id) ?? 0) + Number(it.qty))
       }
       map.set(r.order_id, cur)
     }
   }
-  for (const v of map.values()) v.amount = Math.round(v.amount * 100) / 100
+  for (const v of map.values()) { v.amount = Math.round(v.amount * 100) / 100; v.exchangeDiscount = Math.round(v.exchangeDiscount * 100) / 100; v.exchangeDiff = Math.round(v.exchangeDiff * 100) / 100 }
   return map
 }
 

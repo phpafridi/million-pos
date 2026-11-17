@@ -55,7 +55,15 @@ type PrintReceiptProps = {
   loyaltyPointsBalance?: number
   tailorDetails?: TailorReceiptDetails
   /** Money refunded on this order so far — printed on reprints. */
-  refund?: { amount: number; items: { product_name: string; qty: number; amount: number }[] }
+  // items at list price; listAmount = their total before the sale's discount share; amount = money actually refunded
+  refund?: { amount: number; listAmount?: number; items: { product_name: string; qty: number; amount: number }[] }
+  /** Exchanges on this order — printed on reprints. */
+  exchanges?: {
+    return_no: number
+    returned: { product_name: string; qty: number; amount: number }[]
+    given: { product_name: string; qty: number; amount: number }[]
+    discount: number
+  }[]
   /** Marks the slip as a copy printed later from the order/invoice page. */
   isReprint?: boolean
 }
@@ -109,9 +117,18 @@ export default function PrintReceipt({
   loyaltyPointsBalance,
   tailorDetails,
   refund,
+  exchanges,
   isReprint,
 }: PrintReceiptProps) {
   const refundAmt = Math.max(0, Number(refund?.amount) || 0)
+  const refundList = Math.max(refundAmt, Number(refund?.listAmount) || 0)
+  const refundSaleDisc = Math.round((refundList - refundAmt) * 100) / 100
+  // Exchanges change the sale only by their difference: new items − discount − returned items.
+  const hasExchange = (exchanges || []).length > 0
+  const exchDiff = Math.round((exchanges || []).reduce((s, ex) =>
+    s + ex.given.reduce((a, i) => a + i.amount, 0) - (Number(ex.discount) || 0) - ex.returned.reduce((a, i) => a + i.amount, 0), 0) * 100) / 100
+  const deducted = refundAmt - exchDiff
+  const adjusted = refundAmt > 0 || hasExchange
   const [currency, setCurrency] = useState<string>("")
   const [companyLogo, setCompanyLogo] = useState<string>("")
   const [companyName, setCompanyName] = useState<string>("")
@@ -313,7 +330,7 @@ export default function PrintReceipt({
 
         {isReprint && <Text align="center" bold={true}>*** REPRINT ***</Text>}
         <Text size={{ width: 2, height: 2 }}>
-          {currency}{Math.max(0, paidAmount - refundAmt).toFixed(2)}
+          {currency}{Math.max(0, paidAmount - deducted).toFixed(2)}
         </Text>
         {refundAmt > 0 ? (
           <Text bold={true}>{refundAmt >= grandTotal - 0.005 ? 'Refunded' : 'Partially Refunded'}</Text>
@@ -361,10 +378,11 @@ export default function PrintReceipt({
         ) : null}
         <Row left="Order Total" right={`${currency}${grandTotal.toFixed(2)}`} />
         <Row left="Paid" right={`${currency}${paidAmount.toFixed(2)}`} />
-        {refundAmt > 0 ? (
+        {adjusted ? (
           <>
-            <Row left="Refunded" right={`- ${currency}${refundAmt.toFixed(2)}`} />
-            <Row left="Net Paid" right={`${currency}${Math.max(0, paidAmount - refundAmt).toFixed(2)}`} />
+            {refundAmt > 0 && <Row left="Refunded" right={`- ${currency}${refundAmt.toFixed(2)}`} />}
+            {hasExchange && <Row left="Exchange difference" right={`${exchDiff >= 0 ? '+ ' : '- '}${currency}${Math.abs(exchDiff).toFixed(2)}`} />}
+            <Row left="Net Paid" right={`${currency}${Math.max(0, paidAmount - deducted).toFixed(2)}`} />
           </>
         ) : paidAmount >= grandTotal ? (
           <Row left="Change" right={`${currency}${changeAmount.toFixed(2)}`} />
@@ -403,12 +421,38 @@ export default function PrintReceipt({
             <Line />
             <Text bold={true}>Returned / Refunded:</Text>
             {(refund?.items || []).map((it, i) => (
-              <Row key={i} left={`${it.product_name} x${it.qty}`} right={`- ${currency}${it.amount.toFixed(2)}`} />
+              <Row key={i} left={`${it.product_name} x${it.qty}`} right={`${currency}${it.amount.toFixed(2)}`} />
             ))}
+            {refundSaleDisc > 0 && (
+              <>
+                <Row left="Items value" right={`${currency}${refundList.toFixed(2)}`} />
+                <Row left="Less sale discount" right={`- ${currency}${refundSaleDisc.toFixed(2)}`} />
+              </>
+            )}
             <Row left="Total Refunded" right={`- ${currency}${refundAmt.toFixed(2)}`} />
-            <Row left="Net Total" right={`${currency}${Math.max(0, grandTotal - refundAmt).toFixed(2)}`} />
           </>
         )}
+        {adjusted && <Row left="Net Total" right={`${currency}${Math.max(0, grandTotal - deducted).toFixed(2)}`} />}
+        {(exchanges || []).map((ex, k) => {
+          const retVal = ex.returned.reduce((s, i) => s + i.amount, 0)
+          const givenVal = ex.given.reduce((s, i) => s + i.amount, 0)
+          const net = givenVal - (ex.discount || 0)
+          return (
+            <React.Fragment key={k}>
+              <Line />
+              <Text bold={true}>{`Exchanged (RET-${ex.return_no}):`}</Text>
+              {ex.returned.map((it, i) => (
+                <Row key={`r${i}`} left={`Returned ${it.product_name} x${it.qty}`} right={`${currency}${it.amount.toFixed(2)}`} />
+              ))}
+              {ex.given.map((it, i) => (
+                <Row key={`g${i}`} left={`Given ${it.product_name} x${it.qty}`} right={`${currency}${it.amount.toFixed(2)}`} />
+              ))}
+              {ex.discount > 0 && <Row left="Exchange discount" right={`- ${currency}${ex.discount.toFixed(2)}`} />}
+              <Row left="Exchange total" right={`${currency}${net.toFixed(2)}`} />
+              <Row left="Difference" right={`${currency}${(net - retVal).toFixed(2)}`} />
+            </React.Fragment>
+          )
+        })}
         <Line />
 
         {(loyaltyPointsEarned || loyaltyPointsRedeemed) ? (

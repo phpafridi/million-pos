@@ -8,7 +8,8 @@ import { fetchCurrency } from '../settings/actions/fetchCurrency'
 import { hasPermission } from '@/lib/clientPermissions'
 
 // What the invoice is worth after refunds (a refund can be for part of it).
-const netOf = (inv: SerializedInvoice) => Math.max(0, inv.order.grand_total - (inv.order.refunded_amount || 0))
+// An exchange changes it by its difference (new items − discount − returned).
+const netOf = (inv: SerializedInvoice) => Math.max(0, inv.order.grand_total - (inv.order.refunded_amount || 0) + (inv.order.exchange_diff || 0))
 const refundBadge = (inv: SerializedInvoice) => {
   const r = inv.order.refunded_amount || 0
   if (r <= 0) return null
@@ -173,6 +174,11 @@ export default function ManageInvoice() {
                               <span style={{ color: '#d9534f' }}>
                                 <s style={{ color: '#999' }}>{inv.order.grand_total.toFixed(2)}</s> − {inv.order.refunded_amount.toFixed(2)}
                               </span>
+                            </div>
+                          )}
+                          {(inv.order.exchange_discount > 0 || Math.abs(inv.order.exchange_diff) > 0.005) && (
+                            <div style={{ fontSize: 11, marginTop: 2, color: '#5b21b6' }}>
+                              exchange {inv.order.exchange_diff >= 0 ? '+' : ''}{inv.order.exchange_diff.toFixed(2)}{inv.order.exchange_discount > 0 ? ` (discount ${inv.order.exchange_discount.toFixed(2)})` : ''}
                             </div>
                           )}
                         </td>

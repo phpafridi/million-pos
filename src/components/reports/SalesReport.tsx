@@ -54,6 +54,7 @@ export default function SalesReport() {
   const totalTax     = report.reduce((s, r) => s + r.tax,         0)
   const totalDisc    = report.reduce((s, r) => s + r.discount,    0)
   const totalRefundedOnSales = report.reduce((s, r) => s + (r.refunded || 0), 0)
+  const totalExchDisc = report.reduce((s, r) => s + (r.exchangeDiscount || 0), 0)
   const profitMargin = totalSelling > 0 ? ((totalProfit / totalSelling) * 100).toFixed(1) : '0.0'
 
   const fmt = (n: number) => `${currency} ${n.toFixed(2)}`
@@ -272,7 +273,7 @@ export default function SalesReport() {
                           {r.amount.toFixed(2)}
                           {r.listedAmount - r.amount > 0.005 && (
                             <div style={{ fontSize: 10, color: '#9ca3af', fontWeight: 400 }} title="Items were sold at a discount — this is what the customer actually paid for them">
-                              list price {r.listedAmount.toFixed(2)}
+                              list {r.listedAmount.toFixed(2)} − {(r.listedAmount - r.amount).toFixed(2)} sale discount
                             </div>
                           )}
                         </td>
@@ -314,6 +315,11 @@ export default function SalesReport() {
                 <div className="kpi-card"><div className="kpi-label">Total Discount</div><div className="kpi-value">{fmt(totalDisc)}</div></div>
                 <div className="kpi-card red"><div className="kpi-label">Total Tax</div><div className="kpi-value red">{fmt(totalTax)}</div></div>
               </div>
+              {totalExchDisc > 0 && (
+                <div style={{ margin: '-12px 0 16px', fontSize: 12, color: '#5b21b6' }}>
+                  <i className="fa fa-exchange" /> {fmt(totalExchDisc)} discount was given on exchanges to balance them. Only the exchange difference (new items − discount − returned items) changes Grand Total and Profit.
+                </div>
+              )}
               {totalRefundedOnSales > 0 && (
                 <div style={{ margin: '-12px 0 16px', fontSize: 12, color: '#b91c1c' }}>
                   <i className="fa fa-info-circle" /> Totals are after refunds — {fmt(totalRefundedOnSales)} refunded on invoices in this list. See the Refunds tab for details.
@@ -342,7 +348,14 @@ export default function SalesReport() {
                         <td>{row.tax.toFixed(2)}</td>
                         <td>{row.discount.toFixed(2)}</td>
                         <td className={row.refunded > 0 ? 'refund-amt' : ''}>{row.refunded > 0 ? `-${row.refunded.toFixed(2)}` : '—'}</td>
-                        <td style={{ fontWeight: 700 }}>{row.grandTotal.toFixed(2)}</td>
+                        <td style={{ fontWeight: 700 }}>
+                          {row.grandTotal.toFixed(2)}
+                          {(row.exchangeDiscount > 0 || Math.abs(row.exchangeDiff) > 0.005) && (
+                            <div style={{ fontSize: 10, color: '#5b21b6', fontWeight: 400 }} title="Exchange: new items − exchange discount − returned items">
+                              exch. {row.exchangeDiff >= 0 ? '+' : ''}{row.exchangeDiff.toFixed(2)}{row.exchangeDiscount > 0 ? ` (disc. ${row.exchangeDiscount.toFixed(2)})` : ''}
+                            </div>
+                          )}
+                        </td>
                         <td className="profit-cell">{row.profit.toFixed(2)}</td>
                       </tr>
                     ))}

@@ -700,6 +700,8 @@ model tbl_return {
   return_date     DateTime @default(now()) @db.Timestamp(0)
   note            String?  @db.Text
   processed_by    String   @db.VarChar(100)
+  // Exchange only: discount given on the replacement items (Rs).
+  exchange_discount Decimal @default(0) @db.Decimal(10, 2)
 
   shop    tbl_shop         @relation(fields: [shop_id], references: [shop_id])
   order   tbl_order        @relation(fields: [order_id], references: [order_id])

@@ -276,3 +276,26 @@ export async function FetchProductReport(
     return { success: false, message: 'Could not build the report. Try again.' }
   }
 }
+
+const MAX_REPORT_PRODUCTS = 200 // not exported: a "use server" file may only export async functions
+
+/** Same report for several products at once (one row each in the summary). */
+export async function FetchProductsReport(
+  productIds: number[], startDate: string, endDate: string, shopIdFilter?: number | null,
+): Promise<{ success: true; reports: ProductReport[]; skipped: number } | { success: false; message: string }> {
+  const ids = Array.from(new Set(productIds.filter(n => Number.isInteger(n) && n > 0)))
+  if (ids.length === 0) return { success: false, message: 'Choose at least one product.' }
+  if (ids.length > MAX_REPORT_PRODUCTS) return { success: false, message: `Choose at most ${MAX_REPORT_PRODUCTS} products at a time.` }
+  const reports: ProductReport[] = []
+  let skipped = 0
+  // a few at a time so a big category doesn't flood the database pool
+  for (let i = 0; i < ids.length; i += 5) {
+    const batch = await Promise.all(ids.slice(i, i + 5).map(id => FetchProductReport(id, startDate, endDate, shopIdFilter)))
+    for (const res of batch) {
+      if (res.success) reports.push(res.report)
+      else if (res.message === 'Product not found.') skipped++
+      else return res
+    }
+  }
+  return { success: true, reports, skipped }
+}

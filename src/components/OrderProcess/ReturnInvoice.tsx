@@ -25,6 +25,9 @@ type ReturnData = {
   customer_phone: string
   processed_by: string
   note?: string
+  exchange_discount?: number
+  /** Refunds: share of the list price the customer actually paid (1 = no sale discount). */
+  paid_share?: number
   items: ReturnItemDisplay[]
   companyName?: string
 }
@@ -43,7 +46,12 @@ export default function ReturnInvoice({ returnData, onClose }: Props) {
   const returnedItems = returnData.items.filter((i) => i.item_type === 'returned')
   const exchangedItems = returnData.items.filter((i) => i.item_type === 'exchange')
   const returnTotal = returnedItems.reduce((s, i) => s + i.sub_total, 0)
-  const exchangeTotal = exchangedItems.reduce((s, i) => s + i.sub_total, 0)
+  const exchangeGross = exchangedItems.reduce((s, i) => s + i.sub_total, 0)
+  const share = returnData.return_type === 'payment' && Number(returnData.paid_share) > 0 && Number(returnData.paid_share) < 1 ? Number(returnData.paid_share) : 1
+  const refundAmount = Math.round(returnTotal * share * 100) / 100
+  const saleDiscountShare = Math.round((returnTotal - refundAmount) * 100) / 100
+  const exchangeDiscount = Number(returnData.exchange_discount || 0)
+  const exchangeTotal = exchangeGross - exchangeDiscount
 
   const handlePrint = () => {
     const content = document.getElementById('return-invoice-print')?.innerHTML
@@ -191,6 +199,18 @@ export default function ReturnInvoice({ returnData, onClose }: Props) {
                 {returnTotal.toFixed(2)}
               </td>
             </tr>
+            {saleDiscountShare > 0 && (
+              <>
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'right', color: '#d9534f' }}>Less Sale Discount:</td>
+                  <td style={{ textAlign: 'right', color: '#d9534f' }}>-{saleDiscountShare.toFixed(2)}</td>
+                </tr>
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'right', fontWeight: 'bold' }}>Refund Amount:</td>
+                  <td style={{ textAlign: 'right', fontWeight: 'bold' }}>{refundAmount.toFixed(2)}</td>
+                </tr>
+              </>
+            )}
           </tfoot>
         </table>
 
@@ -238,9 +258,21 @@ export default function ReturnInvoice({ returnData, onClose }: Props) {
                     Total Exchange Value:
                   </td>
                   <td style={{ textAlign: 'right', fontWeight: 'bold' }}>
-                    {exchangeTotal.toFixed(2)}
+                    {exchangeGross.toFixed(2)}
                   </td>
                 </tr>
+                {exchangeDiscount > 0 && (
+                  <>
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'right' }}>Discount:</td>
+                      <td style={{ textAlign: 'right' }}>-{exchangeDiscount.toFixed(2)}</td>
+                    </tr>
+                    <tr>
+                      <td colSpan={5} style={{ textAlign: 'right', fontWeight: 'bold' }}>Exchange Total After Discount:</td>
+                      <td style={{ textAlign: 'right', fontWeight: 'bold' }}>{exchangeTotal.toFixed(2)}</td>
+                    </tr>
+                  </>
+                )}
               </tfoot>
             </table>
           </>
@@ -253,7 +285,13 @@ export default function ReturnInvoice({ returnData, onClose }: Props) {
               <div style={{ fontWeight: 'bold', color: '#d9534f', marginBottom: 4 }}>
                 ✓ REFUND SUMMARY
               </div>
-              <div>Amount to Refund to Customer: <strong>{returnTotal.toFixed(2)}</strong></div>
+              {saleDiscountShare > 0 && (
+                <>
+                  <div>Items Value: <strong>{returnTotal.toFixed(2)}</strong></div>
+                  <div>Sale Discount: <strong>-{saleDiscountShare.toFixed(2)}</strong></div>
+                </>
+              )}
+              <div>Amount to Refund to Customer: <strong>{refundAmount.toFixed(2)}</strong></div>
               <div style={{ color: '#777', fontSize: 12, marginTop: 4 }}>
                 * Stock has been restored. Original payment entry has been voided.
               </div>
@@ -264,7 +302,9 @@ export default function ReturnInvoice({ returnData, onClose }: Props) {
                 ✓ EXCHANGE SUMMARY
               </div>
               <div>Returned Value: <strong>{returnTotal.toFixed(2)}</strong></div>
-              <div>Exchange Value: <strong>{exchangeTotal.toFixed(2)}</strong></div>
+              <div>Exchange Value: <strong>{exchangeGross.toFixed(2)}</strong></div>
+              {exchangeDiscount > 0 && <div>Discount: <strong>-{exchangeDiscount.toFixed(2)}</strong></div>}
+              {exchangeDiscount > 0 && <div>Exchange Value After Discount: <strong>{exchangeTotal.toFixed(2)}</strong></div>}
               {Math.abs(returnTotal - exchangeTotal) > 0.01 && (
                 <div>
                   Balance {returnTotal > exchangeTotal ? 'Refund' : 'Due'}:{' '}

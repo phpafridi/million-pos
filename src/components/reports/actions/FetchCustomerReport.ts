@@ -66,7 +66,7 @@ export async function FetchCustomerReport(startDate: string, endDate: string): P
   // Take refunds off each order; a fully refunded order no longer counts.
   const refunds = await getRefundsByOrder(posOrdersRaw.map(o => o.order_id))
   const posOrders = posOrdersRaw
-    .map(o => ({ ...o, grand_total: Math.max(0, Number(o.grand_total) - (refunds.get(o.order_id)?.amount ?? 0)) }))
+    .map(o => ({ ...o, grand_total: Math.max(0, Number(o.grand_total) - (refunds.get(o.order_id)?.amount ?? 0) + (refunds.get(o.order_id)?.exchangeDiff ?? 0)) }))
     .filter(o => o.order_status !== 3 || o.grand_total > 0.005)
 
   const posMap = new Map<number, { count: number; total: number; last: Date }>()

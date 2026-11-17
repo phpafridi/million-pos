@@ -25,7 +25,7 @@ const statusOf = (o: SerializedOrder) => {
   }
   return STATUS_LABEL[o.order_status] || { text: 'Unknown', className: 'label-default' }
 }
-const netTotal = (o: SerializedOrder) => Math.max(0, o.grand_total - (o.refunded_amount || 0))
+const netTotal = (o: SerializedOrder) => Math.max(0, o.grand_total - (o.refunded_amount || 0) + (o.exchange_diff || 0))
 
 export default function ManageOrder() {
   const { data: session } = useSession()
@@ -209,6 +209,11 @@ export default function ManageOrder() {
                             {order.refunded_amount > 0 && (
                               <div style={{ fontSize: 11, color: '#d9534f' }}>
                                 <s style={{ color: '#999' }}>{order.grand_total}</s> − {order.refunded_amount} refunded
+                              </div>
+                            )}
+                            {(order.exchange_discount > 0 || Math.abs(order.exchange_diff) > 0.005) && (
+                              <div style={{ fontSize: 11, color: '#5b21b6' }}>
+                                exchange {order.exchange_diff >= 0 ? '+' : ''}{Number(order.exchange_diff.toFixed(2))}{order.exchange_discount > 0 ? ` (discount ${order.exchange_discount})` : ''}
                               </div>
                             )}
                           </td>

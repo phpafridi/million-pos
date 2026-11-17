@@ -6,6 +6,7 @@ import { NET_ORDERS } from '@/lib/netOrdersSql'
  *   (selling − buying) × qty for every item sold
  *   − the margin on items that were refunded
  *   − order discounts (reduced in proportion when part of an order was refunded)
+ *   + exchange differences (given − exchange discount − returned)
  * Optional date range on order_date.
  */
 export async function posProfitByShop(range?: { start: Date; end: Date }): Promise<Map<number, number>> {
@@ -38,10 +39,25 @@ export async function posProfitByShop(range?: { start: Date; end: Date }): Promi
     WHERE o.order_status IN (2, 4) AND o.order_date >= ${start} AND o.order_date < ${end}
     GROUP BY o.shop_id`
 
+  const exchanges: any[] = await prisma.$queryRaw`
+    SELECT o.shop_id,
+           COALESCE(SUM(CASE WHEN ri.item_type = 'exchange' THEN CAST(ri.sub_total AS DOUBLE) ELSE -CAST(ri.sub_total AS DOUBLE) END), 0) AS m
+    FROM tbl_return r
+    JOIN tbl_return_item ri ON ri.return_id = r.return_id
+    JOIN ${NET_ORDERS} o ON o.order_id = r.order_id
+    WHERE r.return_type = 'exchange' AND o.order_status IN (2, 4) AND o.order_date >= ${start} AND o.order_date < ${end}
+    GROUP BY o.shop_id`
+  const exchDiscounts: any[] = await prisma.$queryRaw`
+    SELECT o.shop_id, COALESCE(SUM(CAST(r.exchange_discount AS DOUBLE)), 0) AS m
+    FROM tbl_return r
+    JOIN ${NET_ORDERS} o ON o.order_id = r.order_id
+    WHERE r.return_type = 'exchange' AND o.order_status IN (2, 4) AND o.order_date >= ${start} AND o.order_date < ${end}
+    GROUP BY o.shop_id`
+
   const out = new Map<number, number>()
   const add = (rows: any[], sign: number) => {
     for (const r of rows) out.set(Number(r.shop_id), (out.get(Number(r.shop_id)) ?? 0) + sign * Number(r.m || 0))
   }
-  add(lines, 1); add(refunded, -1); add(discounts, -1)
+  add(lines, 1); add(refunded, -1); add(discounts, -1); add(exchanges, 1); add(exchDiscounts, -1)
   return out
 }

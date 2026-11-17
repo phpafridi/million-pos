@@ -5,6 +5,7 @@ import { useSession } from 'next-auth/react'
 import { FetchAllReturns } from '../OrderProcess/actions/ProcessReturn'
 import { hasPermission } from '@/lib/clientPermissions'
 import Link from 'next/link'
+import ReturnHistory from './ReturnHistory'
 
 type ReturnRecord = {
   return_id: number
@@ -24,6 +25,8 @@ export default function ReturnsList() {
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState<'all' | 'payment' | 'exchange'>('all')
+  const [tab, setTab] = useState<'records' | 'history'>('records')
+  const isSuperAdmin = Boolean((session?.user as any)?.is_super_admin)
 
   useEffect(() => {
     const load = async () => {
@@ -80,6 +83,17 @@ export default function ReturnsList() {
           <div className="box-header box-header-background with-border">
             <h3 className="box-title"><i className="fa fa-undo" /> Returns &amp; Exchange Records</h3>
           </div>
+          <ul className="nav nav-tabs" style={{ padding: '8px 10px 0' }}>
+            <li className={tab === 'records' ? 'active' : ''}>
+              <a href="#" onClick={(e) => { e.preventDefault(); setTab('records') }}><i className="fa fa-list" style={{ marginRight: 6 }} />Records</a>
+            </li>
+            <li className={tab === 'history' ? 'active' : ''}>
+              <a href="#" onClick={(e) => { e.preventDefault(); setTab('history') }}><i className="fa fa-history" style={{ marginRight: 6 }} />History</a>
+            </li>
+          </ul>
+          {tab === 'history' ? (
+            <div className="box-body"><ReturnHistory isSuperAdmin={isSuperAdmin} /></div>
+          ) : (
           <div className="box-body">
             <div className="row" style={{ marginBottom: 12 }}>
               <div className="col-md-5">
@@ -173,6 +187,7 @@ export default function ReturnsList() {
               </tbody>
             </table>
           </div>
+          )}
         </div>
       </div>
     </div>

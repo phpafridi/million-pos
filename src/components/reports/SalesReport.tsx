@@ -1,5 +1,5 @@
 'use client'
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import FetchSalesReport, { SalesReportRow } from './actions/FetchSalesReport'
 import SalesReportPDF from './SalesReportPDF'
@@ -8,6 +8,7 @@ import { GetBusinessProfile } from '../settings/actions/GetBusinessProfile'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
 import FetchRefundReport, { RefundReport } from './actions/FetchRefundReport'
 import Link from 'next/link'
+import ProductReport from './ProductReport'
 
 export default function SalesReport() {
   const { data: session } = useSession()
@@ -19,8 +20,14 @@ export default function SalesReport() {
   const [company, setCompany]     = useState<string>('')
   const [currency, setCurrency]   = useState('Rs')
   const [refunds, setRefunds]     = useState<RefundReport>({ rows: [], total: 0, byMethod: [], byShop: [] })
-  const [tab, setTab]             = useState<'sales' | 'refunds'>('sales')
+  const [tab, setTab]             = useState<'sales' | 'refunds' | 'product'>('sales')
   const [generated, setGenerated] = useState(false)
+
+  // Currency and company name for the Product tab, which has its own Generate button.
+  useEffect(() => {
+    GetBusinessProfile().then(p => setCompany(p?.company_name || '')).catch(() => {})
+    fetchCurrency().then(c => setCurrency(c?.currency || 'Rs')).catch(() => {})
+  }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -138,6 +145,22 @@ export default function SalesReport() {
           <span>Generated: {today}</span>
         </div>
 
+        {/* Tabs */}
+        <div className="rpt-tabs no-print">
+          <button className={`rpt-tab${tab === 'sales' ? ' active' : ''}`} onClick={() => setTab('sales')}>
+            <i className="fa fa-bar-chart" style={{ marginRight: 6 }} />Sales{generated && <span className="cnt">{report.length}</span>}
+          </button>
+          <button className={`rpt-tab refund${tab === 'refunds' ? ' active' : ''}`} onClick={() => setTab('refunds')}>
+            <i className="fa fa-undo" style={{ marginRight: 6 }} />Refunds{generated && <span className="cnt">{refunds.rows.length}</span>}
+          </button>
+          <button className={`rpt-tab${tab === 'product' ? ' active' : ''}`} onClick={() => setTab('product')}>
+            <i className="fa fa-cube" style={{ marginRight: 6 }} />Product
+          </button>
+        </div>
+
+        {tab === 'product' ? (
+          <ProductReport currency={currency} isSuperAdmin={isSuperAdmin} company={company} />
+        ) : (<>
         {/* Filter form */}
         <div className="rpt-form-area no-print">
           <div className="rpt-form-row">
@@ -155,17 +178,6 @@ export default function SalesReport() {
           </div>
         </div>
 
-        {/* Tabs */}
-        {generated && (
-          <div className="rpt-tabs no-print">
-            <button className={`rpt-tab${tab === 'sales' ? ' active' : ''}`} onClick={() => setTab('sales')}>
-              <i className="fa fa-bar-chart" style={{ marginRight: 6 }} />Sales<span className="cnt">{report.length}</span>
-            </button>
-            <button className={`rpt-tab refund${tab === 'refunds' ? ' active' : ''}`} onClick={() => setTab('refunds')}>
-              <i className="fa fa-undo" style={{ marginRight: 6 }} />Refunds<span className="cnt">{refunds.rows.length}</span>
-            </button>
-          </div>
-        )}
 
         {/* Action buttons */}
         {((tab === 'sales' && report.length > 0) || (tab === 'refunds' && refunds.rows.length > 0)) && (
@@ -352,6 +364,7 @@ export default function SalesReport() {
             </div>
           )}
         </div>
+        </>)}
       </div>
     </section>
   )

@@ -1,7 +1,7 @@
 'use client'
 import React, { useEffect, useState } from 'react'
 import FetchProduct, { ProductSummary } from './actions/FetchProducts'
-import { PDFDownloadLink } from '@react-pdf/renderer'
+import PdfButton from '../shared/PdfButton'
 import StockReportPDF from './StockReportPDF'
 import { GetBusinessProfile } from '../settings/actions/GetBusinessProfile'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
@@ -137,9 +137,7 @@ export default function StockReport() {
         {!loading && (
           <div className="rpt-actions no-print">
             <button className="rpt-btn rpt-btn-print" onClick={printReport}><i className="fa fa-print" style={{ marginRight: 6 }} />Print</button>
-            <PDFDownloadLink document={<StockReportPDF products={filtered} grandTotal={grandTotal} />} fileName="stock-report.pdf">
-              {({ loading: pdfL }) => <button className="rpt-btn rpt-btn-pdf">{pdfL ? 'Preparing…' : <><i className="fa fa-file-pdf-o" style={{ marginRight: 6 }} />Download PDF</>}</button>}
-            </PDFDownloadLink>
+            <PdfButton make={() => <StockReportPDF products={filtered} grandTotal={grandTotal} />} fileName="stock-report.pdf" />
             <span style={{ marginLeft: 'auto', color: '#6b7280', fontSize: 12 }}>
               {filtered.length} of {products.length} products shown
             </span>

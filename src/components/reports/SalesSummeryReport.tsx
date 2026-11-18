@@ -3,7 +3,7 @@ import React, { useState } from 'react'
 import { useSession } from 'next-auth/react'
 import type { SalesReportRow } from './actions/FetchSalesReport'
 import FetchSalesReport from './actions/FetchSalesSummary'
-import { PDFDownloadLink } from '@react-pdf/renderer'
+import PdfButton from '../shared/PdfButton'
 import SalesSummaryPDF from './SalesSummaryPDF'
 import { GetBusinessProfile } from '../settings/actions/GetBusinessProfile'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
@@ -128,9 +128,7 @@ export default function SalesSummeryReport() {
         {report.length > 0 && (
           <div className="rpt-actions no-print">
             <button className="rpt-btn rpt-btn-print" onClick={printReport}><i className="fa fa-print" style={{ marginRight: 6 }} />Print</button>
-            <PDFDownloadLink document={<SalesSummaryPDF startDate={startDate} endDate={endDate} report={report} />} fileName={`sales-summary-${startDate}-to-${endDate}.pdf`}>
-              {({ loading: pdfL }) => <button className="rpt-btn rpt-btn-pdf">{pdfL ? 'Preparing…' : <><i className="fa fa-file-pdf-o" style={{ marginRight: 6 }} />Download PDF</>}</button>}
-            </PDFDownloadLink>
+            <PdfButton make={() => <SalesSummaryPDF startDate={startDate} endDate={endDate} report={report} />} fileName={`sales-summary-${startDate}-to-${endDate}.pdf`} />
             <span style={{ marginLeft: 'auto', color: '#6b7280', fontSize: 12 }}>{report.length} records &nbsp;·&nbsp; {startDate} → {endDate}</span>
           </div>
         )}

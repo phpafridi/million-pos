@@ -11,6 +11,8 @@ export interface PurchaseReportRow {
   items: {
     code: string
     name: string
+    barcode: string
+    category: string
     unit: string
     price: number
     qty: number
@@ -44,7 +46,7 @@ export default async function FetchPurchaseReport(
         shop: { select: { shop_name: true } },
         details: {
           include: {
-            product: true,
+            product: { include: { category: { select: { category_name: true } } } },
           },
         },
       },
@@ -73,6 +75,8 @@ export default async function FetchPurchaseReport(
         return {
           code: d.product.product_code,
           name: d.product.product_name,
+          barcode: d.product.barcode || '',
+          category: d.product.category?.category_name || 'Uncategorized',
           unit: displayUnit,
           price: price,
           qty: displayQty,

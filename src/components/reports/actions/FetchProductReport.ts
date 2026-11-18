@@ -12,6 +12,7 @@ export type Movement = {
   reference: string
   link?: string
   party: string
+  detail?: string    // what happened, in words (e.g. what an exchange was swapped for)
   qty: number        // + into stock, − out of stock
   price: number
   shopName: string
@@ -128,6 +129,7 @@ export async function FetchProductReport(
         at: p.purchase.datetime, date: '', type: 'purchase', qty: Number(p.qty), price: Number(p.unit_price),
         reference: p.purchase.purchase_order_number, link: `/dashboard/manage-purchase/invoice/${p.purchase.purchase_id}`,
         party: p.purchase.supplier_name, shopName: shopName.get(p.purchase.shop_id) || '',
+        detail: `Bought ${Number(p.qty)} × ${Number(p.unit_price).toFixed(2)} from ${p.purchase.supplier_name || 'supplier'}`,
       })
     }
 
@@ -144,14 +146,21 @@ export async function FetchProductReport(
         reference: s.order.invoices[0]?.invoice_number || s.order.order_number || String(s.order.order_no),
         link: `/dashboard/order-process/invoice/${s.order.order_id}?isOrder=true`,
         party: s.order.customer_name || 'walkin', shopName: shopName.get(s.order.shop_id) || '',
+        detail: `Sold ${Number(s.product_quantity)} × ${Number(s.selling_price).toFixed(2)}${s.order.order_number ? ` · order ${s.order.order_number}` : ''}`,
       })
     }
 
     // Returns: items brought back go into stock; items handed out in an exchange leave it.
     const retItems = await prisma.tbl_return_item.findMany({
       where: { product_id: productId, return_record: shopId ? { shop_id: shopId } : {} },
-      include: { return_record: { select: { return_no: true, return_type: true, refund_method: true, return_date: true, shop_id: true, order_id: true, order: { select: { grand_total: true, sub_total: true, customer_name: true } } } } },
+      include: { return_record: { select: {
+        return_no: true, return_type: true, refund_method: true, return_date: true, shop_id: true, order_id: true, exchange_discount: true,
+        order: { select: { grand_total: true, sub_total: true, customer_name: true, order_number: true, order_no: true, invoices: { select: { invoice_number: true } } } },
+        items: { select: { return_item_id: true, product_name: true, product_code: true, qty: true, sub_total: true, item_type: true } },
+      } } },
     })
+    const fmtItems = (list: { product_name: string; product_code: string | null; qty: any; sub_total: any }[]) =>
+      list.map(i => `${i.product_name}${i.product_code ? ` (${i.product_code})` : ''} × ${Number(i.qty)} = ${Number(i.sub_total).toFixed(2)}`).join(', ')
     for (const it of retItems) {
       const r = it.return_record
       const back = it.item_type === 'returned'
@@ -162,6 +171,23 @@ export async function FetchProductReport(
         reference: `RET-${r.return_no}`, link: `/dashboard/order-process/invoice/${r.order_id}?isOrder=true`,
         party: r.return_type === 'payment' ? `refund · ${r.refund_method || 'cash'}` : (r.order.customer_name || ''),
         shopName: shopName.get(r.shop_id) || '',
+        detail: (() => {
+          const inv = r.order.invoices[0]?.invoice_number || r.order.order_number || String(r.order.order_no)
+          if (r.return_type === 'payment') {
+            const paid = r2(Number(it.sub_total) * share)
+            return `Refunded ${paid.toFixed(2)} (${r.refund_method || 'cash'}) on sale ${inv}` +
+              (share < 1 ? ` · price ${Number(it.sub_total).toFixed(2)} − sale discount ${(Number(it.sub_total) - paid).toFixed(2)}` : '')
+          }
+          const returned = r.items.filter(i => i.item_type === 'returned')
+          const given = r.items.filter(i => i.item_type === 'exchange')
+          const tot = (l: typeof given) => l.reduce((s, i) => s + Number(i.sub_total), 0)
+          const disc = Number(r.exchange_discount ?? 0)
+          const diff = r2(tot(given) - disc - tot(returned))
+          const money = `${disc > 0 ? ` · exchange discount ${disc.toFixed(2)}` : ''} · difference ${diff >= 0 ? '+' : ''}${diff.toFixed(2)}`
+          return back
+            ? `Customer returned this on sale ${inv} and took instead: ${fmtItems(given) || '—'}${money}`
+            : `Given to customer on sale ${inv} in exchange for: ${fmtItems(returned) || '—'}${money}`
+        })(),
       })
     }
 
@@ -214,7 +240,7 @@ export async function FetchProductReport(
     let bal = opening
     const movements: Movement[] = inRange.map(m => {
       bal = r1(bal + m.qty)
-      return { date: m.at.toISOString(), type: m.type, reference: m.reference, link: m.link, party: m.party, qty: r1(m.qty), price: m.price, shopName: m.shopName, balance: bal }
+      return { date: m.at.toISOString(), type: m.type, reference: m.reference, link: m.link, party: m.party, detail: m.detail, qty: r1(m.qty), price: m.price, shopName: m.shopName, balance: bal }
     })
 
     // ── money ───────────────────────────────────────────────────────────────

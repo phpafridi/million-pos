@@ -1,9 +1,9 @@
 'use client'
-import React, { useState } from 'react'
+import React, { useDeferredValue, useMemo, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import FetchPurchaseReport, { PurchaseReportRow } from './actions/FetchPurchaseReport'
 import PurchaseReportPDF from './PurchaseReportPDF'
-import { PDFDownloadLink } from '@react-pdf/renderer'
+import PdfButton from '../shared/PdfButton'
 import { GetBusinessProfile } from '../settings/actions/GetBusinessProfile'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
 
@@ -17,6 +17,10 @@ export default function PurchaseReport() {
   const [company, setCompany]     = useState('')
   const [currency, setCurrency]   = useState('Rs')
   const [expandedId, setExpandedId] = useState<number | null>(null)
+  const [category, setCategory] = useState('')
+  const [search, setSearch] = useState('')
+  // The list re-filters a moment after typing stops, so typing stays smooth on big reports.
+  const searchQ = useDeferredValue(search)
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -28,20 +32,41 @@ export default function PurchaseReport() {
       fetchCurrency(),
     ])
     setReport(data)
+    setCategory(''); setSearch('')
     setCompany(profile?.company_name || '')
     setCurrency(cur?.currency || 'Rs')
     setLoading(false)
   }
 
-  const totalPurchases = report.length
-  const totalAmount    = report.reduce((s, r) => s + r.grandTotal, 0)
-  const totalItems     = report.reduce((s, r) => s + r.items.length, 0)
+  // ── Category / search filter (applied on the loaded report, instantly) ──
+  const categories = useMemo(() => Array.from(new Set(report.flatMap(r => r.items.map(i => i.category)))).sort(), [report])
+  const filtering = !!category || !!searchQ.trim()
+  const shown = useMemo<(PurchaseReportRow & { fullTotal: number; partial: boolean })[]>(() => {
+    const q = searchQ.trim().toLowerCase()
+    const out: (PurchaseReportRow & { fullTotal: number; partial: boolean })[] = []
+    for (const r of report) {
+      const ref = r.ref.toLowerCase()
+      // a match on the purchase itself (supplier / PO number) keeps all its lines
+      const headMatch = !q || r.supplier.toLowerCase().includes(q) || ref.includes(q) || `pur-${ref}`.includes(q)
+      const items = r.items.filter(i =>
+        (!category || i.category === category) &&
+        (headMatch || i.name.toLowerCase().includes(q) || i.code.toLowerCase().includes(q) || i.barcode.toLowerCase().includes(q)))
+      if (items.length === 0) continue
+      const partial = items.length !== r.items.length
+      out.push({ ...r, items, fullTotal: r.grandTotal, partial, grandTotal: partial ? items.reduce((s, i) => s + i.total, 0) : r.grandTotal })
+    }
+    return out
+  }, [report, category, searchQ])
+
+  const totalPurchases = shown.length
+  const totalAmount    = shown.reduce((s, r) => s + r.grandTotal, 0)
+  const totalItems     = shown.reduce((s, r) => s + r.items.length, 0)
   // Summing raw quantities across every item ignored that different
   // products use different units (pcs vs meter vs kg) — 300 pcs + 4991
   // meter doesn't mean anything added together. Group by unit instead,
   // so each unit type gets its own correct total.
   const qtyByUnit = new Map<string, number>()
-  for (const r of report) {
+  for (const r of shown) {
     for (const i of r.items) {
       const unit = i.unit || 'pcs'
       qtyByUnit.set(unit, (qtyByUnit.get(unit) || 0) + i.qty)
@@ -139,10 +164,43 @@ export default function PurchaseReport() {
         {report.length > 0 && (
           <div className="rpt-actions no-print">
             <button className="rpt-btn rpt-btn-print" onClick={printReport}><i className="fa fa-print" style={{ marginRight: 6 }} />Print</button>
-            <PDFDownloadLink document={<PurchaseReportPDF startDate={startDate} endDate={endDate} report={report} totals={{ totalQty: totalQtyDisplay, totalAmount }} />} fileName={`purchase-report-${startDate}-to-${endDate}.pdf`}>
-              {({ loading: pdfL }) => <button className="rpt-btn rpt-btn-pdf">{pdfL ? 'Preparing…' : <><i className="fa fa-file-pdf-o" style={{ marginRight: 6 }} />Download PDF</>}</button>}
-            </PDFDownloadLink>
+            <PdfButton
+              make={() => <PurchaseReportPDF startDate={startDate} endDate={endDate} report={shown} totals={{ totalQty: totalQtyDisplay, totalAmount }} />}
+              fileName={`purchase-report-${startDate}-to-${endDate}${category ? `-${category.replace(/[^\w-]+/g, '_')}` : ''}.pdf`}
+            />
             <span style={{ marginLeft: 'auto', color: '#6b7280', fontSize: 12 }}>{totalPurchases} purchase orders &nbsp;·&nbsp; {startDate} → {endDate}</span>
+          </div>
+        )}
+
+        {report.length > 0 && (
+          <div className="rpt-form-area no-print" style={{ paddingTop: 12, paddingBottom: 12 }}>
+            <div className="rpt-form-row" style={{ flexWrap: 'wrap' }}>
+              <div className="rpt-field">
+                <label>Category</label>
+                <select className="rpt-input" value={category} onChange={e => setCategory(e.target.value)}>
+                  <option value="">All categories</option>
+                  {categories.map(c => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div className="rpt-field" style={{ flex: 2, minWidth: 240 }}>
+                <label>Search</label>
+                <input className="rpt-input" value={search} onChange={e => setSearch(e.target.value)}
+                  placeholder="Supplier, PO number, product name, code or barcode…" />
+              </div>
+              {filtering && (
+                <button type="button" className="rpt-btn" onClick={() => { setCategory(''); setSearch('') }}>
+                  <i className="fa fa-times" style={{ marginRight: 6 }} />Clear
+                </button>
+              )}
+            </div>
+            {filtering && (
+              <div style={{ fontSize: 12, color: '#6b7280', marginTop: 8 }}>
+                Showing {totalPurchases} of {report.length} purchase orders
+                {category ? <> · category <b>{category}</b></> : null}
+                {searchQ.trim() ? <> · matching “<b>{searchQ.trim()}</b>”</> : null}
+                . Totals count only the matching products.
+              </div>
+            )}
           </div>
         )}
 
@@ -156,7 +214,7 @@ export default function PurchaseReport() {
             <div id="pur-print">
               <div className="rpt-header" style={{ display: 'none' }} id="pur-print-hdr">
                 <h1>{company || 'Purchase Report'}</h1>
-                <p>Period: {startDate} to {endDate} &nbsp;|&nbsp; Generated: {today}</p>
+                <p>Period: {startDate} to {endDate} &nbsp;|&nbsp; Generated: {today}{category ? ` | Category: ${category}` : ''}{searchQ.trim() ? ` | Search: ${searchQ.trim()}` : ''}</p>
               </div>
               <style>{`@media print{#pur-print-hdr{display:block!important;}.pur-toggle{display:none!important;}.pur-table-wrap{display:block!important;}}`}</style>
 
@@ -167,7 +225,10 @@ export default function PurchaseReport() {
                 <div className="kpi-card"><div className="kpi-label">Total Qty</div><div className="kpi-value" style={{ fontSize: 14 }}>{totalQtyDisplay}</div></div>
               </div>
 
-              {report.map(purchase => (
+              {shown.length === 0 && (
+                <div className="rpt-empty" style={{ padding: '30px 0' }}><i className="fa fa-filter" />No purchases match this filter.</div>
+              )}
+              {shown.map(purchase => (
                 <div key={purchase.id} className="pur-block">
                   <div className="pur-head" onClick={() => setExpandedId(expandedId === purchase.id ? null : purchase.id)}>
                     <span className="pur-ref">{purchase.ref.includes('PUR') ? purchase.ref : `PUR-${purchase.ref}`}</span>
@@ -179,25 +240,30 @@ export default function PurchaseReport() {
                       <span><i className="fa fa-calendar" style={{ marginRight: 5 }} />{purchase.date}</span>
                       <span>{purchase.items.length} item{purchase.items.length !== 1 ? 's' : ''}</span>
                     </div>
-                    <span className="pur-head-total">{fmt(purchase.grandTotal)}</span>
-                    <button className="pur-toggle no-print">{expandedId === purchase.id ? '▲ Hide' : '▼ Show'}</button>
+                    <span className="pur-head-total">
+                      {fmt(purchase.grandTotal)}
+                      {purchase.partial && <div style={{ fontSize: 10, fontWeight: 400, color: '#6b7280' }}>of {fmt(purchase.fullTotal)} order</div>}
+                    </span>
+                    <button className="pur-toggle no-print">{(filtering ? expandedId !== purchase.id : expandedId === purchase.id) ? '▲ Hide' : '▼ Show'}</button>
                   </div>
-                  <div className="pur-table-wrap" style={{ display: expandedId === purchase.id ? 'block' : 'none' }}>
+                  {/* while filtering, matching lines are shown open so you can see them */}
+                  <div className="pur-table-wrap" style={{ display: (filtering ? expandedId !== purchase.id : expandedId === purchase.id) ? 'block' : 'none' }}>
                     <table className="pur-table">
-                      <thead style={{ color: 'black' }}><tr><th>#</th><th>Code</th><th>Product</th><th>Unit Price</th><th>Qty</th><th>Total</th></tr></thead>
+                      <thead style={{ color: 'black' }}><tr><th>#</th><th>Code</th><th>Product</th><th>Category</th><th>Unit Price</th><th>Qty</th><th>Total</th></tr></thead>
                       <tbody>
                         {purchase.items.map((item, i) => (
                           <tr key={i}>
                             <td style={{ color: '#9ca3af', fontSize: 11 }}>{i + 1}</td>
                             <td><span style={{ fontFamily: 'monospace', fontSize: 11, background: '#f0fdf4', padding: '1px 6px', borderRadius: 3, color: '#166534' }}>{item.code}</span></td>
                             <td style={{ textAlign: 'left', fontWeight: 500 }}>{item.name}</td>
+                            <td style={{ fontSize: 11, color: '#6b7280' }}>{item.category}</td>
                             <td>{item.price.toFixed(2)}</td>
                             <td>{item.qty} <span style={{ color: '#9ca3af', fontSize: 11 }}>{item.unit}</span></td>
                             <td style={{ fontWeight: 700 }}>{item.total.toFixed(2)}</td>
                           </tr>
                         ))}
                       </tbody>
-                      <tfoot><tr><td colSpan={5} style={{ textAlign: 'right' }}>Grand Total</td><td>{purchase.grandTotal.toFixed(2)}</td></tr></tfoot>
+                      <tfoot><tr><td colSpan={6} style={{ textAlign: 'right' }}>{purchase.partial ? `Matching products (order total ${purchase.fullTotal.toFixed(2)})` : 'Grand Total'}</td><td>{purchase.grandTotal.toFixed(2)}</td></tr></tfoot>
                     </table>
                   </div>
                 </div>

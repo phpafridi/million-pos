@@ -32,7 +32,9 @@ export function summaryOf(r: Report) {
   return {
     bought: q1(s.purchased - s.arrivedDamaged),
     sold: q1(s.sold),
-    returned: q1(s.refundedIn + s.exchangedIn - s.exchangedOut),
+    refunded: q1(s.refundedIn),
+    exchIn: q1(s.exchangedIn),    // came back from customers in exchanges
+    exchOut: q1(s.exchangedOut),  // given to customers in exchanges
     damaged: q1(s.damaged + s.transferredOut),
     opening: q1(s.opening),
     left: q1(s.closing),
@@ -120,16 +122,16 @@ export default function ProductReport({ currency, isSuperAdmin, company }: { cur
     const res = await FetchProductsReport(picked.map(p => p.product_id), startDate, endDate, shopId || null)
     setLoading(false)
     if (res.success) {
-      setReports(res.reports); setRan({ start: startDate, end: endDate, shopId }); setOpen(new Set(res.reports.length === 1 ? [res.reports[0].product.product_id] : []))
+      setReports(res.reports); setRan({ start: startDate, end: endDate, shopId }); setOpen(new Set(res.reports.length <= 5 ? res.reports.map(r => r.product.product_id) : []))
       if (res.skipped) setNotice(`${res.skipped} product(s) could not be found and were skipped.`)
     } else { setReports(null); setError(res.message) }
   }
 
   const rows = useMemo(() => (reports || []).map(r => ({ r, s: summaryOf(r) })), [reports])
   const total = useMemo(() => rows.reduce((t, { s }) => ({
-    opening: t.opening + s.opening, bought: t.bought + s.bought, sold: t.sold + s.sold, returned: t.returned + s.returned,
+    opening: t.opening + s.opening, bought: t.bought + s.bought, sold: t.sold + s.sold, refunded: t.refunded + s.refunded, exchIn: t.exchIn + s.exchIn, exchOut: t.exchOut + s.exchOut,
     damaged: t.damaged + s.damaged, left: t.left + s.left, sales: t.sales + s.sales, profit: t.profit + s.profit,
-  }), { opening: 0, bought: 0, sold: 0, returned: 0, damaged: 0, left: 0, sales: 0, profit: 0 }), [rows])
+  }), { opening: 0, bought: 0, sold: 0, refunded: 0, exchIn: 0, exchOut: 0, damaged: 0, left: 0, sales: 0, profit: 0 }), [rows])
 
   const scopeLabel = reports?.[0]?.scopeLabel || ''
   const showShop = isSuperAdmin && !ran.shopId
@@ -139,24 +141,24 @@ export default function ProductReport({ currency, isSuperAdmin, company }: { cur
 
   const exportExcel = () => {
     if (!reports) return
-    const head: Cell[] = ['Code', 'Product', 'Barcode', 'Category', 'Attributes', 'Opening', 'Bought', 'Sold', 'Returned', 'Damaged / transfer', 'Left', `Sales (${currency})`, `Profit (${currency})`]
+    const head: Cell[] = ['Code', 'Product', 'Barcode', 'Category', 'Attributes', 'Opening', 'Bought', 'Sold', 'Refunded', 'Exchange in', 'Exchange out', 'Damaged / transfer', 'Left', `Sales (${currency})`, `Profit (${currency})`]
     const summary: Cell[][] = [head, ...rows.map(({ r, s }) => [
       r.product.product_code, r.product.product_name, r.product.barcode, r.product.category, attrs(r),
-      s.opening, s.bought, s.sold, s.returned, s.damaged, s.left, r2(s.sales), r2(s.profit),
-    ]), ['', `Total (${rows.length} products)`, '', '', '', q1(total.opening), q1(total.bought), q1(total.sold), q1(total.returned), q1(total.damaged), q1(total.left), r2(total.sales), r2(total.profit)],
+      s.opening, s.bought, s.sold, s.refunded, s.exchIn, s.exchOut, s.damaged, s.left, r2(s.sales), r2(s.profit),
+    ]), ['', `Total (${rows.length} products)`, '', '', '', q1(total.opening), q1(total.bought), q1(total.sold), q1(total.refunded), q1(total.exchIn), q1(total.exchOut), q1(total.damaged), q1(total.left), r2(total.sales), r2(total.profit)],
     [], [`${company || ''} — ${scopeLabel} — ${ran.start} to ${ran.end}`]]
-    const mHead: Cell[] = ['Code', 'Product', 'Date', 'Type', 'Reference', 'Customer / supplier', ...(showShop ? ['Franchise'] : []), 'Qty', 'Price', 'Balance']
+    const mHead: Cell[] = ['Code', 'Product', 'Date', 'Type', 'Reference', 'Customer / supplier', ...(showShop ? ['Franchise'] : []), 'Qty', 'Price', 'Balance', 'Details']
     const moves: Cell[][] = [mHead]
     for (const { r, s } of rows) {
-      moves.push([r.product.product_code, r.product.product_name, ran.start, 'Opening stock', '', '', ...(showShop ? [''] : []), '', '', s.opening])
+      moves.push([r.product.product_code, r.product.product_name, ran.start, 'Opening stock', '', '', ...(showShop ? [''] : []), '', '', s.opening, ''])
       for (const m of r.movements) moves.push([
         r.product.product_code, r.product.product_name, localDateString(new Date(m.date)), TYPE[m.type].label, m.reference, m.party,
-        ...(showShop ? [m.shopName] : []), q1(m.qty), m.price ? r2(m.price) : '', q1(m.balance ?? 0),
+        ...(showShop ? [m.shopName] : []), q1(m.qty), m.price ? r2(m.price) : '', q1(m.balance ?? 0), m.detail || '',
       ])
     }
     downloadXlsx(`product-report-${ran.start}-to-${ran.end}.xlsx`, [
-      { name: 'Summary', rows: summary, widths: [12, 30, 16, 16, 30, 9, 9, 9, 10, 12, 9, 14, 14] },
-      { name: 'Movements', rows: moves, widths: [12, 30, 12, 15, 18, 24, ...(showShop ? [18] : []), 8, 10, 9] },
+      { name: 'Summary', rows: summary, widths: [12, 30, 16, 16, 30, 9, 9, 9, 10, 12, 12, 12, 9, 14, 14] },
+      { name: 'Movements', rows: moves, widths: [12, 30, 12, 15, 18, 24, ...(showShop ? [18] : []), 8, 10, 9, 70] },
     ])
   }
 
@@ -290,13 +292,37 @@ export default function ProductReport({ currency, isSuperAdmin, company }: { cur
               ))}
             </div>
 
-            <div className="rpt-table-wrap">
-              <table className="rpt-table" data-testid="summary">
+            <style>{`
+              .prd-wrap{overflow-x:auto}
+              .prd-table{min-width:980px}
+              .prd-table thead th,.prd-table tbody td,.prd-table tfoot td{padding:9px 8px}
+              .prd-table thead th{letter-spacing:0;font-size:11.5px;white-space:nowrap}
+              .prd-table .prd-name{min-width:170px}
+              .prd-table .prd-attr{min-width:130px;max-width:200px}
+              .prd-table tr.prd-open>td{padding:4px 10px 12px 30px;background:#f8fafc;text-align:left}
+              .prd-moves{background:#fff;border:1px solid #e5e7eb;border-radius:8px;font-size:12.5px;max-width:900px}
+              .prd-mv{display:grid;grid-template-columns:96px 120px minmax(130px,1fr) ${showShop ? '120px ' : ''}56px 84px 66px;gap:10px;align-items:center;padding:7px 12px}
+              .prd-mv .n{text-align:right}
+              .prd-mv .nowrap{white-space:nowrap}
+              .prd-mv .span-all{grid-column:1 / span ${showShop ? 6 : 5}}
+              .prd-mv-head{font-size:11px;font-weight:700;color:#475569;text-transform:uppercase;border-bottom:2px solid #1a1a2e}
+              .prd-mv-edge{background:#f1f5f9;color:#475569}
+              .prd-mv-item{border-bottom:1px solid #eef0f4}
+              .prd-mv-item .prd-mv{padding-bottom:2px}
+              .prd-detail{padding:0 12px 8px 118px;font-size:11.5px;color:#6b7280;line-height:1.45}
+              .prd-detail b{color:#374151;font-weight:600}
+              .prd-detail.exch{color:#5b21b6}
+              .prd-badge{border-radius:4px;padding:2px 8px;font-size:11px;font-weight:700;white-space:nowrap}
+              .prd-empty{padding:10px 12px;color:#6b7280}
+              @media (max-width:700px){.prd-detail{padding-left:12px}}
+            `}</style>
+            <div className="rpt-table-wrap prd-wrap">
+              <table className="rpt-table prd-table" data-testid="summary">
                 <thead>
                   <tr>
                     <th className="no-print" style={{ width: 26 }}></th>
                     <th>Code</th><th style={{ textAlign: 'left' }}>Product</th><th style={{ textAlign: 'left' }}>Attributes</th>
-                    <th style={num}>Open</th><th style={num}>Bought</th><th style={num}>Sold</th><th style={num}>Return</th>
+                    <th style={num}>Open</th><th style={num}>Bought</th><th style={num}>Sold</th><th style={num} title="Refunded by customers">Refund</th><th style={num} title="Came back from customers in exchanges">Exch. in</th><th style={num} title="Given to customers in exchanges">Exch. out</th>
                     <th style={num}>Dmg / trf</th><th style={num}>Left</th><th style={num}>Sales</th><th style={num}>Profit</th>
                   </tr>
                 </thead>
@@ -309,53 +335,52 @@ export default function ProductReport({ currency, isSuperAdmin, company }: { cur
                         <tr onClick={() => toggle(id)} style={{ cursor: 'pointer', background: isOpen ? '#f8fafc' : undefined }}>
                           <td className="no-print" style={{ color: '#6b7280' }}>{isOpen ? '▾' : '▸'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>{r.product.product_code}</td>
-                          <td style={{ textAlign: 'left', fontWeight: 600 }}>{r.product.product_name}<div style={{ fontSize: 11, color: '#6b7280', fontWeight: 400 }}>{r.product.category}{r.product.barcode ? ` · ${r.product.barcode}` : ''}</div></td>
-                          <td style={{ textAlign: 'left', fontSize: 12 }}>{attrs(r) || '—'}</td>
+                          <td className="prd-name" style={{ textAlign: 'left', fontWeight: 600 }}>{r.product.product_name}<div style={{ fontSize: 11, color: '#6b7280', fontWeight: 400 }}>{r.product.category}{r.product.barcode ? ` · ${r.product.barcode}` : ''}</div></td>
+                          <td className="prd-attr" style={{ textAlign: 'left', fontSize: 12 }}>{attrs(r) || '—'}</td>
                           <td style={num}>{fmtQty(s.opening)}</td>
                           <td style={{ ...num, color: '#15803d' }}>{s.bought ? `+${fmtQty(s.bought)}` : '0'}</td>
                           <td style={{ ...num, color: '#1e40af' }}>{s.sold ? `−${fmtQty(s.sold)}` : '0'}</td>
-                          <td style={num}>{s.returned > 0 ? `+${fmtQty(s.returned)}` : fmtQty(s.returned)}</td>
+                          <td style={{ ...num, color: s.refunded ? '#92400e' : undefined }}>{s.refunded ? `+${fmtQty(s.refunded)}` : '0'}</td>
+                          <td style={{ ...num, color: s.exchIn ? '#5b21b6' : undefined }}>{s.exchIn ? `+${fmtQty(s.exchIn)}` : '0'}</td>
+                          <td style={{ ...num, color: s.exchOut ? '#5b21b6' : undefined }}>{s.exchOut ? `−${fmtQty(s.exchOut)}` : '0'}</td>
                           <td style={{ ...num, color: s.damaged ? '#b91c1c' : undefined }}>{s.damaged ? `−${fmtQty(s.damaged)}` : '0'}</td>
                           <td style={{ ...num, fontWeight: 700 }}>{fmtQty(s.left)}</td>
                           <td style={num}>{s.sales.toLocaleString('en-PK', { maximumFractionDigits: 2 })}</td>
                           <td style={{ ...num, color: s.profit >= 0 ? '#15803d' : '#b91c1c' }}>{s.profit.toLocaleString('en-PK', { maximumFractionDigits: 2 })}</td>
                         </tr>
                         {isOpen && (
-                          <tr>
-                            <td colSpan={12} style={{ padding: '6px 10px 12px 34px', background: '#fafafa' }}>
-                              <table className="rpt-table" style={{ fontSize: 12 }}>
-                                <thead>
-                                  <tr>
-                                    <th>Date</th><th>Type</th><th>Reference</th><th style={{ textAlign: 'left' }}>Customer / supplier</th>
-                                    {showShop && <th>Franchise</th>}
-                                    <th style={num}>Qty</th><th style={num}>Price</th><th style={num}>Balance</th>
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  <tr style={{ background: '#f8fafc' }}>
-                                    <td colSpan={showShop ? 7 : 6} style={{ textAlign: 'left', color: '#6b7280' }}>Opening stock on {ran.start}</td>
-                                    <td style={{ ...num, fontWeight: 700 }}>{fmtQty(s.opening)}</td>
-                                  </tr>
-                                  {r.movements.length === 0 ? (
-                                    <tr><td colSpan={showShop ? 8 : 7} style={{ color: '#6b7280' }}>No stock movement in this date range.</td></tr>
-                                  ) : r.movements.map((m, i) => (
-                                    <tr key={i}>
-                                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(m.date)}</td>
-                                      <td><span style={{ background: TYPE[m.type].bg, color: TYPE[m.type].fg, borderRadius: 4, padding: '2px 8px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>{TYPE[m.type].label}</span></td>
-                                      <td>{m.link ? <Link href={m.link}>{m.reference}</Link> : m.reference}</td>
-                                      <td style={{ textAlign: 'left' }}>{m.party}</td>
-                                      {showShop && <td>{m.shopName}</td>}
-                                      <td style={{ ...num, fontWeight: 700, color: m.qty >= 0 ? '#15803d' : '#b91c1c' }}>{m.qty >= 0 ? '+' : ''}{fmtQty(m.qty)}</td>
-                                      <td style={num}>{m.price ? m.price.toFixed(2) : '—'}</td>
-                                      <td style={{ ...num, fontWeight: 700 }}>{fmtQty(m.balance ?? 0)}</td>
-                                    </tr>
-                                  ))}
-                                  <tr>
-                                    <td colSpan={showShop ? 7 : 6} style={{ textAlign: 'left', fontWeight: 600 }}>Left in stock on {ran.end} <span style={{ color: '#6b7280', fontWeight: 400 }}>(stock right now: {fmtQty(r.stock.currentNow)})</span></td>
-                                    <td style={{ ...num, fontWeight: 700 }}>{fmtQty(s.left)}</td>
-                                  </tr>
-                                </tbody>
-                              </table>
+                          <tr className="prd-open">
+                            <td colSpan={14}>
+                              <div className="prd-moves">
+                                <div className="prd-mv prd-mv-head">
+                                  <span>Date</span><span>Type</span><span>Reference</span>{showShop && <span>Franchise</span>}
+                                  <span className="n">Qty</span><span className="n">Price</span><span className="n">Balance</span>
+                                </div>
+                                <div className="prd-mv prd-mv-edge">
+                                  <span className="span-all">Opening stock on {ran.start}</span><span className="n"><b>{fmtQty(s.opening)}</b></span>
+                                </div>
+                                {r.movements.length === 0 && <div className="prd-empty">No stock movement in this date range.</div>}
+                                {r.movements.map((m, i) => (
+                                  <div key={i} className="prd-mv-item">
+                                    <div className="prd-mv">
+                                      <span className="nowrap">{fmtDate(m.date)}</span>
+                                      <span><span className="prd-badge" style={{ background: TYPE[m.type].bg, color: TYPE[m.type].fg }}>{TYPE[m.type].label}</span></span>
+                                      <span className="nowrap">{m.link ? <Link href={m.link}>{m.reference}</Link> : m.reference}</span>
+                                      {showShop && <span>{m.shopName}</span>}
+                                      <span className="n" style={{ fontWeight: 700, color: m.qty >= 0 ? '#15803d' : '#b91c1c' }}>{m.qty >= 0 ? '+' : ''}{fmtQty(m.qty)}</span>
+                                      <span className="n">{m.price ? m.price.toFixed(2) : '—'}</span>
+                                      <span className="n"><b>{fmtQty(m.balance ?? 0)}</b></span>
+                                    </div>
+                                    <div className={`prd-detail${m.type === 'exchange_in' || m.type === 'exchange_out' ? ' exch' : ''}`}>
+                                      <b>{m.party}</b>{m.detail ? <> — {m.detail}</> : null}
+                                    </div>
+                                  </div>
+                                ))}
+                                <div className="prd-mv prd-mv-edge">
+                                  <span className="span-all"><b>Left in stock on {ran.end}</b> <span style={{ color: '#6b7280' }}>(stock right now: {fmtQty(r.stock.currentNow)})</span></span>
+                                  <span className="n"><b>{fmtQty(s.left)}</b></span>
+                                </div>
+                              </div>
                             </td>
                           </tr>
                         )}
@@ -368,10 +393,12 @@ export default function ProductReport({ currency, isSuperAdmin, company }: { cur
                     <td className="no-print"></td>
                     <td colSpan={3} style={{ textAlign: 'left' }}>Total ({rows.length} product{rows.length === 1 ? '' : 's'})</td>
                     <td style={num}>{fmtQty(total.opening)}</td>
-                    <td style={num}>+{fmtQty(total.bought)}</td>
-                    <td style={num}>−{fmtQty(total.sold)}</td>
-                    <td style={num}>{fmtQty(total.returned)}</td>
-                    <td style={num}>−{fmtQty(total.damaged)}</td>
+                    <td style={num}>{q1(total.bought) ? `+${fmtQty(total.bought)}` : '0'}</td>
+                    <td style={num}>{q1(total.sold) ? `−${fmtQty(total.sold)}` : '0'}</td>
+                    <td style={num}>{total.refunded ? `+${fmtQty(total.refunded)}` : '0'}</td>
+                    <td style={num}>{total.exchIn ? `+${fmtQty(total.exchIn)}` : '0'}</td>
+                    <td style={num}>{total.exchOut ? `−${fmtQty(total.exchOut)}` : '0'}</td>
+                    <td style={num}>{q1(total.damaged) ? `−${fmtQty(total.damaged)}` : '0'}</td>
                     <td style={num}>{fmtQty(total.left)}</td>
                     <td style={num}>{total.sales.toLocaleString('en-PK', { maximumFractionDigits: 2 })}</td>
                     <td style={num}>{total.profit.toLocaleString('en-PK', { maximumFractionDigits: 2 })}</td>

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
 import FetchSalesReport, { SalesReportRow } from './actions/FetchSalesReport'
 import SalesReportPDF from './SalesReportPDF'
-import { PDFDownloadLink } from '@react-pdf/renderer'
+import PdfButton from '../shared/PdfButton'
 import { GetBusinessProfile } from '../settings/actions/GetBusinessProfile'
 import { fetchCurrency } from '../settings/actions/fetchCurrency'
 import FetchRefundReport, { RefundReport } from './actions/FetchRefundReport'
@@ -186,16 +186,10 @@ export default function SalesReport() {
             <button className="rpt-btn rpt-btn-print" onClick={printReport}>
               <i className="fa fa-print" style={{ marginRight: 6 }} />Print
             </button>
-            {tab === 'sales' && <PDFDownloadLink
-              document={<SalesReportPDF startDate={startDate} endDate={endDate} report={report} totals={{ totalCost, totalRevenue: totalSelling, totalProfit, totalGrand }} />}
+            {tab === 'sales' && <PdfButton
+              make={() => <SalesReportPDF startDate={startDate} endDate={endDate} report={report} totals={{ totalCost, totalRevenue: totalSelling, totalProfit, totalGrand }} />}
               fileName={`sales-report-${startDate}-to-${endDate}.pdf`}
-            >
-              {({ loading: pdfLoading }) => (
-                <button className="rpt-btn rpt-btn-pdf">
-                  {pdfLoading ? 'Preparing…' : <><i className="fa fa-file-pdf-o" style={{ marginRight: 6 }} />Download PDF</>}
-                </button>
-              )}
-            </PDFDownloadLink>}
+            />}
             <span style={{ marginLeft: 'auto', color: '#6b7280', fontSize: 12 }}>
               {tab === 'sales'
                 ? <>{report.length} transaction{report.length !== 1 ? 's' : ''}</>

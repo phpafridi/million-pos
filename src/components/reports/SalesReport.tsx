@@ -9,6 +9,7 @@ import { fetchCurrency } from '../settings/actions/fetchCurrency'
 import FetchRefundReport, { RefundReport } from './actions/FetchRefundReport'
 import Link from 'next/link'
 import ProductReport from './ProductReport'
+import CategorySales from './CategorySales'
 
 export default function SalesReport() {
   const { data: session } = useSession()
@@ -20,7 +21,7 @@ export default function SalesReport() {
   const [company, setCompany]     = useState<string>('')
   const [currency, setCurrency]   = useState('Rs')
   const [refunds, setRefunds]     = useState<RefundReport>({ rows: [], total: 0, byMethod: [], byShop: [] })
-  const [tab, setTab]             = useState<'sales' | 'refunds' | 'product'>('sales')
+  const [tab, setTab]             = useState<'sales' | 'refunds' | 'category' | 'product'>('sales')
   const [generated, setGenerated] = useState(false)
 
   // Currency and company name for the Product tab, which has its own Generate button.
@@ -154,6 +155,9 @@ export default function SalesReport() {
           <button className={`rpt-tab refund${tab === 'refunds' ? ' active' : ''}`} onClick={() => setTab('refunds')}>
             <i className="fa fa-undo" style={{ marginRight: 6 }} />Refunds{generated && <span className="cnt">{refunds.rows.length}</span>}
           </button>
+          <button className={`rpt-tab${tab === 'category' ? ' active' : ''}`} onClick={() => setTab('category')}>
+            <i className="fa fa-tags" style={{ marginRight: 6 }} />By Category / Item
+          </button>
           <button className={`rpt-tab${tab === 'product' ? ' active' : ''}`} onClick={() => setTab('product')}>
             <i className="fa fa-cube" style={{ marginRight: 6 }} />Product
           </button>
@@ -161,6 +165,8 @@ export default function SalesReport() {
 
         {tab === 'product' ? (
           <ProductReport currency={currency} isSuperAdmin={isSuperAdmin} company={company} />
+        ) : tab === 'category' ? (
+          <CategorySales currency={currency} isSuperAdmin={isSuperAdmin} company={company} />
         ) : (<>
         {/* Filter form */}
         <div className="rpt-form-area no-print">

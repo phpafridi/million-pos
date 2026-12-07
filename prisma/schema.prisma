@@ -509,11 +509,16 @@ model tbl_purchase {
   payment_ref           String   @db.VarChar(128)
   purchase_by           String   @db.VarChar(100)
   datetime              DateTime @default(now()) @db.Timestamp(0)
+  // 'active' | 'partly_returned' | 'returned' | 'cancelled'
+  status                String   @default("active") @db.VarChar(20)
+  // Sent back to the supplier (= grand_total when cancelled). Reports use grand_total - returned_amount.
+  returned_amount       Decimal  @default(0) @db.Decimal(12,2)
 
   shop     tbl_shop               @relation(fields: [shop_id], references: [shop_id])
   supplier tbl_supplier           @relation(fields: [supplier_id], references: [supplier_id])
   details  tbl_purchase_product[]
   batches  tbl_purchase_batch[]
+  returns  tbl_purchase_return[]
 
   @@index([shop_id])
   @@map("tbl_purchase")
@@ -1147,4 +1152,81 @@ model tbl_payment_account {
 
   @@index([shop_id, type])
   @@map("tbl_payment_account")
+}
+
+// ---------------------------
+// Purchase returns (goods sent back to a supplier, or a whole purchase cancelled)
+// ---------------------------
+model tbl_purchase_return {
+  return_id     Int      @id @default(autoincrement())
+  return_number String   @unique @db.VarChar(60) // e.g. MLN-2-PRT-0001
+  purchase_id   Int
+  shop_id       Int
+  supplier_id   Int
+  supplier_name String   @db.VarChar(128)
+  return_type   String   @default("return") @db.VarChar(20) // 'return' | 'cancel'
+  reason        String   @db.VarChar(100)
+  settlement    String   @db.VarChar(30) // 'cash_refund' | 'credit_note' | 'bill_reduced'
+  note          String?  @db.Text
+  total         Decimal  @default(0) @db.Decimal(12,2)
+  returned_by   String   @db.VarChar(100)
+  return_date   DateTime @default(now()) @db.Timestamp(0)
+
+  purchase tbl_purchase               @relation(fields: [purchase_id], references: [purchase_id])
+  items    tbl_purchase_return_item[]
+
+  @@index([purchase_id])
+  @@index([shop_id])
+  @@map("tbl_purchase_return")
+}
+
+model tbl_purchase_return_item {
+  return_item_id      Int     @id @default(autoincrement())
+  return_id           Int
+  purchase_product_id Int
+  product_id          Int
+  product_code        String  @db.VarChar(100)
+  product_name        String  @db.VarChar(128)
+  qty                 Decimal @db.Decimal(10,1)
+  unit_price          Decimal @db.Decimal(10,2)
+  sub_total           Decimal @db.Decimal(12,2)
+  from_stock          Boolean @default(true) // false = damaged goods that were already out of stock
+
+  return_record tbl_purchase_return @relation(fields: [return_id], references: [return_id], onDelete: Cascade)
+
+  @@index([return_id])
+  @@index([product_id])
+  @@map("tbl_purchase_return_item")
+}
+
+// ---------------------------
+// Expenses (shop running costs: kitchen, daily, rent ...)
+// ---------------------------
+model tbl_expense_tag {
+  tag_id     Int      @id @default(autoincrement())
+  shop_id    Int
+  name       String   @db.VarChar(50)
+  color      String   @default("#6366f1") @db.VarChar(20)
+  created_at DateTime @default(now()) @db.Timestamp(0)
+
+  @@unique([shop_id, name])
+  @@map("tbl_expense_tag")
+}
+
+model tbl_expense {
+  expense_id     Int      @id @default(autoincrement())
+  shop_id        Int
+  expense_date   DateTime @db.Date
+  title          String   @db.VarChar(150)
+  amount         Decimal  @db.Decimal(12,2)
+  tag            String   @db.VarChar(50)
+  payment_method String   @default("cash") @db.VarChar(30)
+  note           String?  @db.Text
+  created_by     String   @db.VarChar(100)
+  created_at     DateTime @default(now()) @db.Timestamp(0)
+  updated_at     DateTime @default(now()) @updatedAt @db.Timestamp(0)
+
+  @@index([shop_id, expense_date])
+  @@index([tag])
+  @@map("tbl_expense")
 }

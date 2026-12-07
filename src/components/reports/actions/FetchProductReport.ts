@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { getShopScope } from '@/lib/getShopScope'
 import { paidShare } from '@/lib/refundMath'
 
-export type MovementType = 'purchase' | 'sale' | 'refund' | 'exchange_in' | 'exchange_out' | 'damage' | 'arrived_damaged' | 'transfer_out'
+export type MovementType = 'purchase' | 'sale' | 'refund' | 'exchange_in' | 'exchange_out' | 'damage' | 'arrived_damaged' | 'transfer_out' | 'returned_to_supplier'
 
 export type Movement = {
   date: string
@@ -46,13 +46,14 @@ export type ProductReport = {
     exchangedOut: number
     damaged: number
     transferredOut: number
+    returnedToSupplier: number // taken out of stock and sent back to the supplier
     closing: number
     currentNow: number
   }
   money: {
     salesValue: number
     refundValue: number
-    purchaseCost: number
+    purchaseCost: number // net of goods returned to the supplier
     profit: number
   }
   movements: Movement[]
@@ -118,7 +119,7 @@ export async function FetchProductReport(
 
     // ── every recorded stock movement for this product (all time — needed to
     //    roll today's stock back to the start/end of the range) ──────────────
-    const moves: (Movement & { at: Date; costEach?: number })[] = []
+    const moves: (Movement & { at: Date; costEach?: number; returnedValue?: number })[] = []
 
     const purchases = await prisma.tbl_purchase_product.findMany({
       where: { product_id: productId, purchase: shopId ? { shop_id: shopId } : {} },
@@ -208,6 +209,25 @@ export async function FetchProductReport(
       })
     }
 
+    // Goods sent back to a supplier (a return, or a cancelled purchase). Only
+    // what came out of stock moves the balance; damaged goods that were already
+    // off the shelf are listed with qty 0 so the history still shows them.
+    const supplierReturns = await prisma.tbl_purchase_return_item.findMany({
+      where: { product_id: productId, return_record: shopId ? { shop_id: shopId } : {} },
+      include: { return_record: { select: { return_number: true, return_type: true, return_date: true, shop_id: true, supplier_name: true, reason: true, purchase_id: true, purchase: { select: { purchase_order_number: true } } } } },
+    })
+    for (const r of supplierReturns) {
+      const q = Number(r.qty)
+      moves.push({
+        at: r.return_record.return_date, date: '', type: 'returned_to_supplier', qty: r.from_stock ? -q : 0, price: Number(r.unit_price),
+        reference: r.return_record.return_number, link: `/dashboard/manage-purchase/invoice/${r.return_record.purchase_id}`,
+        party: r.return_record.supplier_name, shopName: shopName.get(r.return_record.shop_id) || '',
+        detail: `${r.return_record.return_type === 'cancel' ? 'Purchase cancelled' : 'Returned'}: ${q} × ${Number(r.unit_price).toFixed(2)} back to ${r.return_record.supplier_name} on ${r.return_record.purchase.purchase_order_number} · ${r.return_record.reason}` +
+          (r.from_stock ? '' : ' · damaged goods, already out of stock'),
+        returnedValue: Number(r.sub_total),
+      })
+    }
+
     // Transfers out: stock leaves the sender when sent (a cancel restores it).
     const transfers = await prisma.tbl_stock_transfer_item.findMany({
       where: { product_id: productId, transfer: { status: { not: 'cancelled' }, ...(shopId ? { from_shop_id: shopId } : {}) } },
@@ -255,7 +275,9 @@ export async function FetchProductReport(
     const refunds = inRange.filter(m => m.type === 'refund')
     const refundValue = r2(refunds.reduce((s, m) => s + m.qty * m.price, 0))
     const refundMargin = refunds.reduce((s, m) => s + m.qty * (m.price - avgCost), 0)
-    const purchaseCost = r2(inRange.filter(m => m.type === 'purchase').reduce((s, m) => s + m.qty * m.price, 0))
+    const purchaseCost = r2(
+      inRange.filter(m => m.type === 'purchase').reduce((s, m) => s + m.qty * m.price, 0)
+      - inRange.filter(m => m.type === 'returned_to_supplier').reduce((s, m) => s + (m.returnedValue ?? 0), 0))
 
     const price = shopId
       ? product.prices.find(p => p.shop_id === shopId)
@@ -290,6 +312,7 @@ export async function FetchProductReport(
           exchangedOut: sum('exchange_out'),
           damaged: sum('damage'),
           transferredOut: sum('transfer_out'),
+          returnedToSupplier: sum('returned_to_supplier'),
           closing,
           currentNow,
         },

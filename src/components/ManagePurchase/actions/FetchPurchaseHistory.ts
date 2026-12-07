@@ -34,6 +34,9 @@ export default async function FetchPurchaseHistory() {
     return purchases.map(purchase => ({
       ...purchase,
       grand_total: Number(purchase.grand_total), // Convert Decimal to number
+      returned_amount: Number(purchase.returned_amount ?? 0), // sent back to the supplier
+      net_total: Math.round((Number(purchase.grand_total) - Number(purchase.returned_amount ?? 0)) * 100) / 100,
+      status: purchase.status || 'active',
       datetime: purchase.datetime.toISOString(),
       details: purchase.details.map(detail => ({
         ...detail,

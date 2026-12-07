@@ -28,8 +28,8 @@ export type ItemSale = {
   refundedQty: number  // units refunded (already taken off qty)
   exchangedBack: number // units customers swapped away (already taken off qty)
   exchangedOut: number  // units given in exchanges (already added to qty)
-  bought: number       // units purchased in the date range
-  boughtValue: number  // what those purchases cost
+  bought: number       // units purchased in the date range (net of returns to the supplier)
+  boughtValue: number  // what those purchases cost (net of returns to the supplier)
   stockNow: number     // units in stock right now
   sales_list: ItemInvoice[] // the invoices it was sold on
 }
@@ -91,8 +91,15 @@ export async function FetchCategorySales(startDate: string, endDate: string, sho
     // Purchases in the same date range (products bought but not sold show up too).
     const purchased = await prisma.tbl_purchase_product.findMany({
       where: { purchase: { datetime: { gte: start, lte: end }, ...(shopId ? { shop_id: shopId } : {}) } },
-      select: { product_id: true, qty: true, unit_price: true },
+      select: { purchase_product_id: true, product_id: true, qty: true, unit_price: true },
     })
+    // ...minus what of those purchases went back to the supplier (returns / cancels)
+    const sentBack = purchased.length === 0 ? [] : await prisma.tbl_purchase_return_item.groupBy({
+      by: ['purchase_product_id'],
+      where: { purchase_product_id: { in: purchased.map(p => p.purchase_product_id) } },
+      _sum: { qty: true, sub_total: true },
+    })
+    const sentBackBy = new Map(sentBack.map(s => [s.purchase_product_id, { qty: Number(s._sum.qty ?? 0), value: Number(s._sum.sub_total ?? 0) }]))
 
     const orderIds = invoices.map(i => i.order.order_id)
     const refunds = await getRefundsByOrder(orderIds)
@@ -202,8 +209,9 @@ export async function FetchCategorySales(startDate: string, endDate: string, sho
     const boughtBy = new Map<number, { qty: number; value: number }>()
     for (const p of purchased) {
       const b = boughtBy.get(p.product_id) ?? { qty: 0, value: 0 }
-      b.qty += Number(p.qty) || 0
-      b.value += (Number(p.qty) || 0) * (Number(p.unit_price) || 0)
+      const back = sentBackBy.get(p.purchase_product_id) ?? { qty: 0, value: 0 }
+      b.qty += (Number(p.qty) || 0) - back.qty
+      b.value += (Number(p.qty) || 0) * (Number(p.unit_price) || 0) - back.value
       boughtBy.set(p.product_id, b)
       get(p.product_id)
     }

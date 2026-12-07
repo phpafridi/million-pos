@@ -47,12 +47,14 @@ export default async function FetchShopRollup(startDate: string, endDate: string
         FROM ${NET_ORDERS} AS tbl_order
         WHERE shop_id = ${shop.shop_id} AND order_status IN (2, 4)
           AND order_date >= ${start} AND order_date <= ${end}`,
+      // Net of goods returned to suppliers; cancelled purchases don't count.
       prisma.tbl_purchase.aggregate({
         where: {
           shop_id: shop.shop_id,
           datetime: { gte: start, lte: end },
+          status: { not: 'cancelled' },
         },
-        _sum: { grand_total: true },
+        _sum: { grand_total: true, returned_amount: true },
         _count: { purchase_id: true },
       }),
     ])
@@ -64,7 +66,7 @@ export default async function FetchShopRollup(startDate: string, endDate: string
       is_active: shop.is_active,
       sales_total: Number(salesAgg[0]?.total || 0),
       sales_count: Number(salesAgg[0]?.cnt || 0),
-      purchase_total: Number(purchaseAgg._sum.grand_total || 0),
+      purchase_total: Number(purchaseAgg._sum.grand_total || 0) - Number(purchaseAgg._sum.returned_amount || 0),
       purchase_count: purchaseAgg._count.purchase_id,
     })
   }

@@ -13,6 +13,8 @@ export async function getRecentPurchases(limit: number = 10) {
       purchase_order_number: true,
       supplier_name: true,
       grand_total: true,
+      returned_amount: true,
+      status: true,
       datetime: true,
     },
   })
@@ -23,7 +25,9 @@ export async function getRecentPurchases(limit: number = 10) {
     id: p.purchase_id,
     purchase_order_number: p.purchase_order_number,
     supplier_name: p.supplier_name,
-    grand_total: Number(p.grand_total),
+    // net of goods returned to the supplier (0 when cancelled)
+    grand_total: Number(p.grand_total) - Number(p.returned_amount ?? 0),
+    status: p.status || 'active',
     datetime: p.datetime.toISOString(),
   }))
 }

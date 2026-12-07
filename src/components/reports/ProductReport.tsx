@@ -20,6 +20,7 @@ const TYPE: Record<MovementType, { label: string; bg: string; fg: string }> = {
   damage: { label: 'Damage', bg: '#fee2e2', fg: '#991b1b' },
   arrived_damaged: { label: 'Arrived damaged', bg: '#fee2e2', fg: '#991b1b' },
   transfer_out: { label: 'Transfer out', bg: '#f3f4f6', fg: '#374151' },
+  returned_to_supplier: { label: 'Returned to supplier', bg: '#ffedd5', fg: '#9a3412' },
 }
 
 const q1 = (n: number) => Number(n.toFixed(1))
@@ -30,7 +31,7 @@ const fmtDate = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: '2
 export function summaryOf(r: Report) {
   const s = r.stock
   return {
-    bought: q1(s.purchased - s.arrivedDamaged),
+    bought: q1(s.purchased - s.arrivedDamaged - (s.returnedToSupplier || 0)), // net of returns to the supplier
     sold: q1(s.sold),
     refunded: q1(s.refundedIn),
     exchIn: q1(s.exchangedIn),    // came back from customers in exchanges

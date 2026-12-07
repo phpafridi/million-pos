@@ -28,11 +28,12 @@ export async function getWarehouseReport(): Promise<WarehouseReportRow[]> {
 
   const shopIds = warehouses.map((w) => w.shop_id)
 
+  // Net of goods returned to suppliers; cancelled purchases don't count.
   const purchaseRows = await prisma.tbl_purchase.groupBy({
     by: ['shop_id'],
-    where: { shop_id: { in: shopIds } },
+    where: { shop_id: { in: shopIds }, status: { not: 'cancelled' } },
     _count: { purchase_id: true },
-    _sum: { grand_total: true },
+    _sum: { grand_total: true, returned_amount: true },
   })
 
   const stockRows: any[] = await prisma.$queryRaw`
@@ -62,7 +63,7 @@ export async function getWarehouseReport(): Promise<WarehouseReportRow[]> {
       shop_name: w.shop_name,
       shop_code: w.shop_code,
       purchase_count: Number(purchase?._count?.purchase_id || 0),
-      purchase_total: Number(purchase?._sum?.grand_total || 0),
+      purchase_total: Number(purchase?._sum?.grand_total || 0) - Number(purchase?._sum?.returned_amount || 0),
       stock_value: stockMap.get(w.shop_id) || 0,
       transfers_sent: Number(transfer?._count?.transfer_id || 0),
       transfers_sent_value: Number(transfer?._sum?.total_amount || 0),

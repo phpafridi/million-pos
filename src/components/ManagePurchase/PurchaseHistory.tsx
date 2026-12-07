@@ -4,12 +4,23 @@ import { useSession } from 'next-auth/react'
 import FetchPurchaseHistory from '../ManagePurchase/actions/FetchPurchaseHistory'
 import { hasPermission } from '@/lib/clientPermissions'
 import Link from 'next/link'
+import { STATUS_LABEL } from '@/lib/purchaseReturn'
+
+const STATUS_STYLE: Record<string, { bg: string; fg: string }> = {
+  active: { bg: '#dcfce7', fg: '#166534' },
+  partly_returned: { bg: '#fef3c7', fg: '#92400e' },
+  returned: { bg: '#fed7aa', fg: '#9a3412' },
+  cancelled: { bg: '#fee2e2', fg: '#991b1b' },
+}
 
 type Purchase = {
   purchase_id: number
   purchase_order_number: string
   supplier_name: string
   grand_total: number
+  returned_amount: number
+  net_total: number
+  status: string
   purchase_ref: string
   purchase_by: string
   createdAt: string
@@ -33,6 +44,7 @@ export default function PurchaseHistory() {
   const [currentPage, setCurrentPage] = useState(1)
   const [search, setSearch] = useState('')
   const [showAll, setShowAll] = useState(false)
+  const [statusFilter, setStatusFilter] = useState('')
   const itemsPerPage = 10
 
   useEffect(() => {
@@ -51,6 +63,7 @@ export default function PurchaseHistory() {
   // ✅ Search filter
   const filteredPurchases = purchases.filter((p) => {
     const q = search.toLowerCase()
+    if (statusFilter && (p.status || 'active') !== statusFilter) return false
     return (
       p.purchase_order_number.toString().includes(q) ||
       p.supplier_name.toLowerCase().includes(q) ||
@@ -86,6 +99,11 @@ export default function PurchaseHistory() {
                   }}
                   className="form-control w-full md:w-1/3"
                 />
+                <select className="form-control" style={{ maxWidth: 200 }} value={statusFilter}
+                  onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1) }}>
+                  <option value="">All statuses</option>
+                  {Object.entries(STATUS_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
                 <button
                   className={`btn ${showAll ? 'btn-primary' : 'btn-default'}`}
                   onClick={() => setShowAll(!showAll)}
@@ -102,6 +120,7 @@ export default function PurchaseHistory() {
                     <th>Supplier Name</th>
                     <th>Purchase Date</th>
                     <th>Grand Total</th>
+                    <th>Status</th>
                     <th>Purchase By</th>
                     <th>Action</th>
                   </tr>
@@ -109,13 +128,13 @@ export default function PurchaseHistory() {
                 <tbody>
                   {loading ? (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <strong>Loading purchases...</strong>
                       </td>
                     </tr>
                   ) : paginatedPurchases.length === 0 ? (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <strong>There is no record to display</strong>
                       </td>
                     </tr>
@@ -134,7 +153,20 @@ export default function PurchaseHistory() {
                         </td>
                         <td>{p.supplier_name}</td>
                         <td>{p.createdAt}</td>
-                        <td>{p.grand_total.toFixed(2)}</td>
+                        <td>
+                          {p.returned_amount > 0 ? (
+                            <>
+                              <b>{p.net_total.toFixed(2)}</b>
+                              <div style={{ fontSize: 11, color: '#999' }}><s>{p.grand_total.toFixed(2)}</s> − {p.returned_amount.toFixed(2)} returned</div>
+                            </>
+                          ) : p.grand_total.toFixed(2)}
+                        </td>
+                        <td>
+                          <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10, whiteSpace: 'nowrap',
+                            background: (STATUS_STYLE[p.status] || STATUS_STYLE.active).bg, color: (STATUS_STYLE[p.status] || STATUS_STYLE.active).fg }}>
+                            {STATUS_LABEL[p.status] || 'Active'}
+                          </span>
+                        </td>
                         <td>{p.purchase_by}</td>
                         <td>
                           {canView ? (
@@ -144,7 +176,7 @@ export default function PurchaseHistory() {
                           ) : (
                             <span className="glyphicon glyphicon-lock" title="No permission to view purchase invoices"></span>
                           )}
-                          {canEdit && (
+                          {canEdit && (p.status || 'active') === 'active' && (
                             <Link
                               href={`/dashboard/manage-purchase/purchase/edit/${p.purchase_id}`}
                               title="Edit this purchase (add forgotten items, correct quantities)"

@@ -19,6 +19,7 @@ export default function PurchaseReport() {
   const [expandedId, setExpandedId] = useState<number | null>(null)
   const [category, setCategory] = useState('')
   const [search, setSearch] = useState('')
+  const [statusF, setStatusF] = useState('') // '' | 'active' | 'returns' | 'cancelled'
   // The list re-filters a moment after typing stops, so typing stays smooth on big reports.
   const searchQ = useDeferredValue(search)
 
@@ -40,11 +41,14 @@ export default function PurchaseReport() {
 
   // ── Category / search filter (applied on the loaded report, instantly) ──
   const categories = useMemo(() => Array.from(new Set(report.flatMap(r => r.items.map(i => i.category)))).sort(), [report])
-  const filtering = !!category || !!searchQ.trim()
+  const filtering = !!category || !!searchQ.trim() || !!statusF
   const shown = useMemo<(PurchaseReportRow & { fullTotal: number; partial: boolean })[]>(() => {
     const q = searchQ.trim().toLowerCase()
     const out: (PurchaseReportRow & { fullTotal: number; partial: boolean })[] = []
     for (const r of report) {
+      if (statusF === 'active' && r.status !== 'active') continue
+      if (statusF === 'returns' && !(r.status === 'partly_returned' || r.status === 'returned')) continue
+      if (statusF === 'cancelled' && r.status !== 'cancelled') continue
       const ref = r.ref.toLowerCase()
       // a match on the purchase itself (supplier / PO number) keeps all its lines
       const headMatch = !q || r.supplier.toLowerCase().includes(q) || ref.includes(q) || `pur-${ref}`.includes(q)
@@ -56,7 +60,8 @@ export default function PurchaseReport() {
       out.push({ ...r, items, fullTotal: r.grandTotal, partial, grandTotal: partial ? items.reduce((s, i) => s + i.total, 0) : r.grandTotal })
     }
     return out
-  }, [report, category, searchQ])
+  }, [report, category, searchQ, statusF])
+  const returnedInView = shown.reduce((s, r) => s + r.items.reduce((a, i) => a + i.returnedValue, 0), 0)
 
   const totalPurchases = shown.length
   const totalAmount    = shown.reduce((s, r) => s + r.grandTotal, 0)
@@ -69,7 +74,7 @@ export default function PurchaseReport() {
   for (const r of shown) {
     for (const i of r.items) {
       const unit = i.unit || 'pcs'
-      qtyByUnit.set(unit, (qtyByUnit.get(unit) || 0) + i.qty)
+      qtyByUnit.set(unit, (qtyByUnit.get(unit) || 0) + i.qty - (i.returnedQty || 0)) // net of returns
     }
   }
   const totalQtyDisplay = Array.from(qtyByUnit.entries())
@@ -187,8 +192,17 @@ export default function PurchaseReport() {
                 <input className="rpt-input" value={search} onChange={e => setSearch(e.target.value)}
                   placeholder="Supplier, PO number, product name, code or barcode…" />
               </div>
+              <div className="rpt-field">
+                <label>Status</label>
+                <select className="rpt-input" value={statusF} onChange={e => setStatusF(e.target.value)}>
+                  <option value="">All purchases</option>
+                  <option value="active">No returns</option>
+                  <option value="returns">With returns</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
               {filtering && (
-                <button type="button" className="rpt-btn" onClick={() => { setCategory(''); setSearch('') }}>
+                <button type="button" className="rpt-btn" onClick={() => { setCategory(''); setSearch(''); setStatusF('') }}>
                   <i className="fa fa-times" style={{ marginRight: 6 }} />Clear
                 </button>
               )}
@@ -224,6 +238,11 @@ export default function PurchaseReport() {
                 <div className="kpi-card purple"><div className="kpi-label">Total Items</div><div className="kpi-value purple">{totalItems}</div></div>
                 <div className="kpi-card"><div className="kpi-label">Total Qty</div><div className="kpi-value" style={{ fontSize: 14 }}>{totalQtyDisplay}</div></div>
               </div>
+              {returnedInView > 0 && (
+                <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '6px 10px', margin: '-6px 0 12px' }}>
+                  <i className="fa fa-reply" /> {fmt(returnedInView)} of goods were returned to suppliers (or cancelled) — already taken off the amounts and quantities above.
+                </div>
+              )}
 
               {shown.length === 0 && (
                 <div className="rpt-empty" style={{ padding: '30px 0' }}><i className="fa fa-filter" />No purchases match this filter.</div>
@@ -232,6 +251,12 @@ export default function PurchaseReport() {
                 <div key={purchase.id} className="pur-block">
                   <div className="pur-head" onClick={() => setExpandedId(expandedId === purchase.id ? null : purchase.id)}>
                     <span className="pur-ref">{purchase.ref.includes('PUR') ? purchase.ref : `PUR-${purchase.ref}`}</span>
+                    {purchase.status !== 'active' && (
+                      <span style={{ fontSize: 10.5, fontWeight: 800, padding: '2px 8px', borderRadius: 10, letterSpacing: .4,
+                        background: purchase.status === 'cancelled' ? '#fee2e2' : '#fef3c7', color: purchase.status === 'cancelled' ? '#991b1b' : '#92400e' }}>
+                        {purchase.status === 'cancelled' ? 'CANCELLED' : purchase.status === 'returned' ? 'RETURNED' : 'PARTLY RETURNED'}
+                      </span>
+                    )}
                     <div className="pur-head-info">
                       <span><i className="fa fa-truck" style={{ marginRight: 5 }} />{purchase.supplier}</span>
                       {isSuperAdmin && purchase.shopName && (
@@ -243,6 +268,9 @@ export default function PurchaseReport() {
                     <span className="pur-head-total">
                       {fmt(purchase.grandTotal)}
                       {purchase.partial && <div style={{ fontSize: 10, fontWeight: 400, color: '#6b7280' }}>of {fmt(purchase.fullTotal)} order</div>}
+                      {!purchase.partial && purchase.returnedAmount > 0 && (
+                        <div style={{ fontSize: 10, fontWeight: 400, color: '#fde68a' }}>{fmt(purchase.originalTotal)} − {fmt(purchase.returnedAmount)} returned</div>
+                      )}
                     </span>
                     <button className="pur-toggle no-print">{(filtering ? expandedId !== purchase.id : expandedId === purchase.id) ? '▲ Hide' : '▼ Show'}</button>
                   </div>
@@ -258,12 +286,18 @@ export default function PurchaseReport() {
                             <td style={{ textAlign: 'left', fontWeight: 500 }}>{item.name}</td>
                             <td style={{ fontSize: 11, color: '#6b7280' }}>{item.category}</td>
                             <td>{item.price.toFixed(2)}</td>
-                            <td>{item.qty} <span style={{ color: '#9ca3af', fontSize: 11 }}>{item.unit}</span></td>
-                            <td style={{ fontWeight: 700 }}>{item.total.toFixed(2)}</td>
+                            <td>
+                              {item.qty} <span style={{ color: '#9ca3af', fontSize: 11 }}>{item.unit}</span>
+                              {item.returnedQty > 0 && <div style={{ fontSize: 10.5, color: '#b91c1c' }}>−{item.returnedQty} returned</div>}
+                            </td>
+                            <td style={{ fontWeight: 700 }}>
+                              {item.total.toFixed(2)}
+                              {item.returnedValue > 0 && <div style={{ fontSize: 10.5, fontWeight: 400, color: '#9ca3af' }}><s>{(item.total + item.returnedValue).toFixed(2)}</s></div>}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
-                      <tfoot><tr><td colSpan={6} style={{ textAlign: 'right' }}>{purchase.partial ? `Matching products (order total ${purchase.fullTotal.toFixed(2)})` : 'Grand Total'}</td><td>{purchase.grandTotal.toFixed(2)}</td></tr></tfoot>
+                      <tfoot><tr><td colSpan={6} style={{ textAlign: 'right' }}>{purchase.partial ? `Matching products (order total ${purchase.fullTotal.toFixed(2)})` : purchase.returnedAmount > 0 ? (purchase.status === 'cancelled' ? 'Cancelled — nothing kept' : 'Net total (after returns to supplier)') : 'Grand Total'}</td><td>{purchase.grandTotal.toFixed(2)}</td></tr></tfoot>
                     </table>
                   </div>
                 </div>

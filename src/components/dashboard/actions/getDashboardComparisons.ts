@@ -24,15 +24,16 @@ async function revenueBetween(start: Date, end: Date, allShops: boolean, shopId:
   return Number(result[0]?.total || 0)
 }
 
+// Net of goods returned to suppliers (a cancelled purchase counts as 0).
 async function purchasesBetween(start: Date, end: Date, allShops: boolean, shopId: number | null): Promise<number> {
   const result: any[] = allShops
     ? await prisma.$queryRaw`
-        SELECT COALESCE(SUM(CAST(grand_total AS DOUBLE)), 0) AS total
+        SELECT COALESCE(SUM(CAST(grand_total AS DOUBLE) - CAST(returned_amount AS DOUBLE)), 0) AS total
         FROM tbl_purchase
         WHERE datetime >= ${start} AND datetime < ${end}
       `
     : await prisma.$queryRaw`
-        SELECT COALESCE(SUM(CAST(grand_total AS DOUBLE)), 0) AS total
+        SELECT COALESCE(SUM(CAST(grand_total AS DOUBLE) - CAST(returned_amount AS DOUBLE)), 0) AS total
         FROM tbl_purchase
         WHERE datetime >= ${start} AND datetime < ${end} AND shop_id = ${shopId}
       `

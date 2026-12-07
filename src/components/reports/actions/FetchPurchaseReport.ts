@@ -16,9 +16,14 @@ export interface PurchaseReportRow {
     unit: string
     price: number
     qty: number
-    total: number
+    total: number          // net: after goods returned to the supplier
+    returnedQty: number    // in the same unit as qty
+    returnedValue: number
   }[]
-  grandTotal: number
+  grandTotal: number       // net: purchase total − returned to supplier (0 when cancelled)
+  originalTotal: number    // what the purchase was before any return
+  returnedAmount: number
+  status: string           // 'active' | 'partly_returned' | 'returned' | 'cancelled'
   shopName?: string
 }
 
@@ -55,6 +60,14 @@ export default async function FetchPurchaseReport(
       },
     })
 
+    // What went back to the supplier, per purchase line
+    const returned = purchases.length === 0 ? [] : await prisma.tbl_purchase_return_item.groupBy({
+      by: ['purchase_product_id'],
+      where: { return_record: { purchase_id: { in: purchases.map(p => p.purchase_id) } } },
+      _sum: { qty: true, sub_total: true },
+    })
+    const returnedBy = new Map(returned.map(r => [r.purchase_product_id, { qty: Number(r._sum.qty ?? 0), value: Number(r._sum.sub_total ?? 0) }]))
+
     return purchases.map<PurchaseReportRow>((p) => ({
       id: p.purchase_id,
       ref: p.purchase_order_number,
@@ -68,9 +81,11 @@ export default async function FetchPurchaseReport(
         const isWholePackets = packetSize > 0 && qtyAsNumber % packetSize === 0
         const displayQty = isWholePackets ? (qtyAsNumber / packetSize) : qtyAsNumber
         const displayUnit = isWholePackets ? 'packet' : d.product.measurement_units
-        
+        const ret = returnedBy.get(d.purchase_product_id) ?? { qty: 0, value: 0 }
+        const returnedQty = isWholePackets ? ret.qty / packetSize : ret.qty
+
         const price = Number(d.unit_price)  // Convert to number
-        const total = Number(d.sub_total)   // Convert to number
+        const total = Math.round((Number(d.sub_total) - ret.value) * 100) / 100 // net of returns
         
         return {
           code: d.product.product_code,
@@ -81,9 +96,14 @@ export default async function FetchPurchaseReport(
           price: price,
           qty: displayQty,
           total: total,
+          returnedQty: Math.round(returnedQty * 10) / 10,
+          returnedValue: Math.round(ret.value * 100) / 100,
         }
       }),
-      grandTotal: Number(p.grand_total),  // Convert to number
+      grandTotal: Math.round((Number(p.grand_total) - Number(p.returned_amount ?? 0)) * 100) / 100,
+      originalTotal: Number(p.grand_total),
+      returnedAmount: Number(p.returned_amount ?? 0),
+      status: p.status || 'active',
       shopName: p.shop?.shop_name,
     }))
   } catch (error) {

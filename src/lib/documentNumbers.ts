@@ -90,3 +90,17 @@ export async function nextGrnNumber(shop_id: number): Promise<string> {
   const lastNum = last?.grn_number ? parseInt(last.grn_number.replace(numberPrefix, ''), 10) || 0 : 0
   return `${numberPrefix}${String(lastNum + 1).padStart(4, '0')}`
 }
+
+/** e.g. "MLN-2-PRT-0001" — goods returned to a supplier (or a purchase cancelled). */
+export async function nextPurchaseReturnNumber(shop_id: number, db: { $queryRaw: (q: TemplateStringsArray, ...v: any[]) => PromiseLike<any> } = prisma): Promise<string> {
+  const prefix = await getDocumentPrefix()
+  const numberPrefix = `${prefix}-${shop_id}-PRT-`
+  const like = `${numberPrefix}%`
+  const rows: any[] = await db.$queryRaw`
+    SELECT return_number FROM tbl_purchase_return
+    WHERE shop_id = ${shop_id} AND return_number LIKE ${like}
+    ORDER BY return_id DESC LIMIT 1`
+  const last = rows[0]?.return_number as string | undefined
+  const lastNum = last ? parseInt(last.replace(numberPrefix, ''), 10) || 0 : 0
+  return `${numberPrefix}${String(lastNum + 1).padStart(4, '0')}`
+}

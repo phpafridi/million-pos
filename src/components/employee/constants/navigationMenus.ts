@@ -72,6 +72,7 @@ export const navigationMenus: NavItem[] = [
           { title: 'Purchase History', path: '/dashboard/manage-purchase/purchase/purchase-history' },
           { title: 'View Purchase Invoice', path: 'action:view-purchase-invoice' },
           { title: 'Edit Purchase', path: 'action:edit-purchase' },
+          { title: 'Return / Cancel Purchase', path: 'action:return-purchase' },
           { title: 'Batch Stock', path: '/dashboard/manage-purchase/purchase/batch-stock' },
         ],
       },
@@ -112,6 +113,13 @@ export const navigationMenus: NavItem[] = [
     children: [
       { title: 'Ledger', path: '/dashboard/ledger' },
       { title: 'Delete Ledger Entry', path: 'action:delete-ledger' },
+    ],
+  },
+  {
+    title: 'Expenses',
+    children: [
+      { title: 'Expenses (view & add)', path: '/dashboard/expenses' },
+      { title: 'Edit / Delete Expense', path: 'action:edit-expense' },
     ],
   },
   {

@@ -33,6 +33,13 @@ type Db = {
 /** An expected, user-facing problem. Thrown inside the transaction it rolls everything back and is shown as-is. */
 class EditError extends Error {}
 
+/** Once goods went back to the supplier (or it was cancelled), editing would undo that — so it is locked. */
+function returnLock(h: { status: string; returned_amount: number }): string | null {
+  if (h.status === 'cancelled') return 'This purchase was cancelled, so it can no longer be edited.'
+  if (h.status !== 'active' || h.returned_amount > 0.005) return 'Items of this purchase were returned to the supplier, so it can no longer be edited. Use "Return items" on the purchase invoice for further changes.'
+  return null
+}
+
 export type EditableLine = {
   purchase_product_id: number
   product_id: number
@@ -86,10 +93,10 @@ const dateOnly = (v: unknown): string | null => {
 async function loadState(db: Db, purchaseId: number, shopId: number, lock: boolean) {
   const headerRows: any[] = lock
     ? await db.$queryRaw`
-        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, purchase_ref, payment_method, grand_total, datetime
+        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, purchase_ref, payment_method, grand_total, datetime, status, returned_amount
         FROM tbl_purchase WHERE purchase_id = ${purchaseId} AND shop_id = ${shopId} LIMIT 1 FOR UPDATE`
     : await db.$queryRaw`
-        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, purchase_ref, payment_method, grand_total, datetime
+        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, purchase_ref, payment_method, grand_total, datetime, status, returned_amount
         FROM tbl_purchase WHERE purchase_id = ${purchaseId} AND shop_id = ${shopId} LIMIT 1`
   const h = headerRows[0]
   if (!h) return null
@@ -145,6 +152,8 @@ async function loadState(db: Db, purchaseId: number, shopId: number, lock: boole
       payment_method: String(h.payment_method ?? ''),
       grand_total: Number(h.grand_total),
       datetime: h.datetime instanceof Date ? h.datetime.toISOString() : String(h.datetime),
+      status: String(h.status ?? 'active'),
+      returned_amount: Number(h.returned_amount ?? 0),
     },
     details,
     batches,
@@ -168,6 +177,8 @@ export async function FetchPurchaseForEdit(purchaseId: number): Promise<FetchFor
     // Scoped to the caller's own shop: another franchise's purchase is "not found".
     const state = await loadState(prisma, purchaseId, scope.shopId, false)
     if (!state) return { ok: false, error: 'Purchase not found.' }
+    const locked = returnLock(state.header)
+    if (locked) return { ok: false, error: locked }
 
     const lines: EditableLine[] = traceLines(state.details, state.batches).map((l) => ({
       purchase_product_id: l.purchase_product_id,
@@ -236,6 +247,8 @@ export async function UpdatePurchase(purchaseId: number, payload: UpdatePurchase
         // Locks the purchase row, so two edits of the same purchase run one after the other.
         const state = await loadState(tx, purchaseId, shopId, true)
         if (!state) throw new EditError('Purchase not found.')
+        const locked = returnLock(state.header)
+        if (locked) throw new EditError(locked)
         const { header, details, batches } = state
 
         if (paymentMethod !== header.payment_method && !PAYMENT_METHODS.includes(paymentMethod)) {

@@ -102,6 +102,7 @@ export default function PurchaseReportPDF({
             >
               Ref: {purchase.ref} | Supplier: {purchase.supplier} | Date:{' '}
               {purchase.date}
+              {purchase.status && purchase.status !== 'active' ? ` | ${purchase.status === 'cancelled' ? 'CANCELLED' : purchase.status === 'returned' ? 'RETURNED' : 'PARTLY RETURNED'}` : ''}
             </Text>
 
             {/* Header Row */}
@@ -122,7 +123,7 @@ export default function PurchaseReportPDF({
                 <Text style={styles.cell}>{item.code}</Text>
                 <Text style={styles.cell}>{item.name}</Text>
                 <Text style={styles.cell}>{item.price.toFixed(2)}</Text>
-                <Text style={styles.cell}>{item.qty}</Text>
+                <Text style={styles.cell}>{item.qty}{item.returnedQty > 0 ? ` (-${item.returnedQty} ret.)` : ''}</Text>
                 <Text style={styles.cell}>{item.unit}</Text>
                 <Text style={styles.cell}>{item.total.toFixed(2)}</Text>
               </View>
@@ -130,7 +131,7 @@ export default function PurchaseReportPDF({
 
             {/* Grand Total */}
             <View style={styles.totalRow}>
-              <Text style={styles.totalCell}>Grand Total</Text>
+              <Text style={styles.totalCell}>{purchase.returnedAmount > 0 ? 'Net Total (after returns)' : 'Grand Total'}</Text>
               <Text style={styles.totalValue}>{purchase.grandTotal.toFixed(2)}</Text>
             </View>
           </View>

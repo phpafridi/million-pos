@@ -109,6 +109,8 @@ export default function Navigation() {
     '/dashboard/reports/sales-summery-report',
     '/dashboard/reports/purchase-report',
     '/dashboard/reports/stock-report',
+    'Expenses',
+    '/dashboard/expenses', // view only for Head Office
     '/dashboard/reports/all-shops',
     '/dashboard/reports/stock-comparison',
     '/dashboard/reports/activity-log',
@@ -335,6 +337,11 @@ export default function Navigation() {
           )}
         </Section>
         </>
+      )}
+
+      {/* Expenses */}
+      {hasRole('/dashboard/expenses') && (
+        <NavLink href="/dashboard/expenses" icon={<i className="fa fa-money"></i>} label="Expenses" />
       )}
 
       {hasRole('Ledger') && (

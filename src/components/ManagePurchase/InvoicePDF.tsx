@@ -22,6 +22,15 @@ type PurchaseData = {
   datetime: string
   details: PurchaseDetail[]
   grand_total: number
+  status?: string
+  returned_amount?: number
+  returns?: { return_number: string; return_type: string; return_date: string; total: number; reason: string; items: { product_name: string; qty: number; from_stock: boolean }[] }[]
+}
+
+const MARK: Record<string, { text: string; color: string }> = {
+  cancelled: { text: 'CANCELLED', color: '#dc2626' },
+  returned: { text: 'RETURNED', color: '#d97706' },
+  partly_returned: { text: 'PARTLY RETURNED', color: '#d97706' },
 }
 
 const styles = StyleSheet.create({
@@ -33,6 +42,7 @@ const styles = StyleSheet.create({
   col: { flex: 1, textAlign: 'left' },
   colRight: { flex: 1, textAlign: 'right' },
   total: { marginTop: 10, fontSize: 14, fontWeight: 'bold' },
+  watermark: { position: 'absolute', top: 330, left: 0, right: 0, textAlign: 'center', fontSize: 72, fontWeight: 'bold', opacity: 0.15, transform: 'rotate(-30deg)' },
 })
 
 function PurchaseInvoiceDoc({ purchase }: { purchase: PurchaseData }) {
@@ -48,6 +58,11 @@ function PurchaseInvoiceDoc({ purchase }: { purchase: PurchaseData }) {
   return (
     <Document>
       <Page size="A4" style={styles.page}>
+        {purchase.status && MARK[purchase.status] && (
+          <Text fixed style={{ ...styles.watermark, color: MARK[purchase.status].color, fontSize: MARK[purchase.status].text.length > 10 ? 54 : 80 }}>
+            {MARK[purchase.status].text}
+          </Text>
+        )}
         <Text style={styles.header}>Purchase Invoice #{purchase.purchase_order_number}</Text>
         {/* <View style={styles.section}>
           <Text>Supplier: {purchase.supplier_name}</Text>
@@ -93,6 +108,29 @@ function PurchaseInvoiceDoc({ purchase }: { purchase: PurchaseData }) {
         </View>
 
         <Text style={styles.total}>Grand Total: {purchase.grand_total.toFixed(2)}</Text>
+        {(purchase.returned_amount || 0) > 0 && (
+          <>
+            <Text style={{ marginTop: 4, color: '#b91c1c' }}>
+              {purchase.status === 'cancelled' ? 'Cancelled (returned to supplier)' : 'Less returned to supplier'}: -{(purchase.returned_amount || 0).toFixed(2)}
+            </Text>
+            <Text style={{ ...styles.total, marginTop: 4 }}>Net Total: {(purchase.grand_total - (purchase.returned_amount || 0)).toFixed(2)}</Text>
+          </>
+        )}
+        {(purchase.returns || []).length > 0 && (
+          <View style={{ marginTop: 14 }}>
+            <Text style={{ fontSize: 12, fontWeight: 'bold', marginBottom: 4 }}>Returns to supplier</Text>
+            {(purchase.returns || []).map((r, i) => (
+              <View key={i} style={{ marginBottom: 5 }}>
+                <Text style={{ fontSize: 10 }}>
+                  {r.return_number} - {r.return_type === 'cancel' ? 'Purchase cancelled' : 'Return'} - {new Date(r.return_date).toLocaleDateString()} - {r.reason} - {r.total.toFixed(2)}
+                </Text>
+                <Text style={{ fontSize: 9, color: '#555' }}>
+                  {r.items.map(it => `${it.product_name} x ${it.qty}${it.from_stock ? '' : ' (damaged)'}`).join(', ')}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
       </Page>
     </Document>
   )

@@ -16,6 +16,7 @@ import {
   RETURN_REASONS, SETTLEMENTS,
 } from '@/lib/purchaseReturn'
 import type { ReturnLineLimits, ReturnRequestItem, ReturnLineState } from '@/lib/purchaseReturn'
+import { recalcPurchaseDue } from '@/lib/dueBalance'
 
 // NOTE: a 'use server' file may only export async functions (types are fine).
 
@@ -51,6 +52,7 @@ export type PurchaseReturnInfo = {
   grand_total: number
   returned_amount: number
   net_total: number
+  due_amount: number        // still owed to the supplier — a return comes off it first
   lines: ReturnLineLimits[]
   returns: PurchaseReturnRecord[]
   canReturn: boolean        // this user may return / cancel, and it is their franchise's purchase
@@ -66,10 +68,10 @@ async function userName(): Promise<string> {
 async function loadLines(db: Db, purchaseId: number, shopId: number, lock: boolean) {
   const headerRows: any[] = lock
     ? await db.$queryRaw`
-        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, grand_total, returned_amount, status, shop_id
+        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, grand_total, returned_amount, status, shop_id, due_amount
         FROM tbl_purchase WHERE purchase_id = ${purchaseId} AND shop_id = ${shopId} LIMIT 1 FOR UPDATE`
     : await db.$queryRaw`
-        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, grand_total, returned_amount, status, shop_id
+        SELECT purchase_id, purchase_order_number, supplier_id, supplier_name, grand_total, returned_amount, status, shop_id, due_amount
         FROM tbl_purchase WHERE purchase_id = ${purchaseId} AND shop_id = ${shopId} LIMIT 1`
   const h = headerRows[0]
   if (!h) return null
@@ -145,6 +147,7 @@ async function loadLines(db: Db, purchaseId: number, shopId: number, lock: boole
       grand_total: Number(h.grand_total),
       returned_amount: Number(h.returned_amount ?? 0),
       status: String(h.status ?? 'active'),
+      due_amount: Number(h.due_amount ?? 0),
     },
     traced,
     limits: lineLimits(states, stock),
@@ -212,6 +215,7 @@ export async function FetchPurchaseReturnInfo(purchaseId: number): Promise<{ ok:
         grand_total: state.header.grand_total,
         returned_amount: state.header.returned_amount,
         net_total: r2(state.header.grand_total - state.header.returned_amount),
+        due_amount: state.header.due_amount,
         lines: state.limits,
         returns: await fetchReturns(purchaseId),
         canReturn: canReturn && state.header.status !== 'cancelled',
@@ -306,16 +310,31 @@ async function runReturn(purchaseId: number, payload: ReturnPayload, cancel: boo
         UPDATE tbl_purchase SET returned_amount = CAST(${returnedAmount} AS DECIMAL(12,2)), status = ${status}
         WHERE purchase_id = ${purchaseId}`
 
-      return { returnId, number, total: plan.total, status, orderNumber: state.header.purchase_order_number, count: plan.items.length }
+      // Goods sent back come off what is still owed to the supplier first.
+      const due = await recalcPurchaseDue(purchaseId, tx)
+      const offDue = r2(due.before - due.after)
+      if (offDue > 0.004) {
+        await tx.tbl_due_payment.create({
+          data: {
+            shop_id: shopId, kind: 'supplier', purchase_id: purchaseId, party_name: state.header.supplier_name,
+            entry_type: 'return', amount: offDue, payment_method: 'return', reference: number,
+            note: cancel ? 'Purchase cancelled — taken off the amount owed' : 'Returned goods taken off the amount owed',
+            created_by: by,
+          },
+        })
+      }
+
+      return { returnId, number, total: plan.total, status, orderNumber: state.header.purchase_order_number, count: plan.items.length, offDue }
     }, { timeout: 20000 })
 
     await logActivity({
       action: cancel ? 'purchase.cancel' : 'purchase.return',
       entityType: 'purchase',
       entityId: purchaseId,
-      description: cancel
+      description: (cancel
         ? `Purchase ${outcome.orderNumber} cancelled (${outcome.number}) — ${outcome.total.toFixed(2)} back to supplier, reason: ${reason}`
-        : `Returned ${outcome.count} item(s) of purchase ${outcome.orderNumber} to supplier (${outcome.number}) — ${outcome.total.toFixed(2)}, reason: ${reason}`,
+        : `Returned ${outcome.count} item(s) of purchase ${outcome.orderNumber} to supplier (${outcome.number}) — ${outcome.total.toFixed(2)}, reason: ${reason}`)
+        + (outcome.offDue > 0 ? ` — ${outcome.offDue.toFixed(2)} taken off the amount owed` : ''),
       shopIdOverride: shopId,
     })
 

@@ -20,6 +20,7 @@ type Purchase = {
   grand_total: number
   returned_amount: number
   net_total: number
+  due_amount: number
   status: string
   purchase_ref: string
   purchase_by: string
@@ -160,6 +161,11 @@ export default function PurchaseHistory() {
                               <div style={{ fontSize: 11, color: '#999' }}><s>{p.grand_total.toFixed(2)}</s> − {p.returned_amount.toFixed(2)} returned</div>
                             </>
                           ) : p.grand_total.toFixed(2)}
+                          {p.due_amount > 0 && (
+                            <div><span title="Still owed to the supplier" style={{ fontSize: 10.5, fontWeight: 700, color: '#b45309', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 8, padding: '0 6px', whiteSpace: 'nowrap' }}>
+                              Owed {p.due_amount.toFixed(2)}
+                            </span></div>
+                          )}
                         </td>
                         <td>
                           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10, whiteSpace: 'nowrap',

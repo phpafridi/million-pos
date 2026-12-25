@@ -3,6 +3,8 @@
 import { prisma } from '@/lib/prisma'
 import { logActivity } from '@/lib/auditLog'
 import { getShopScope, scopeWhere } from '@/lib/getShopScope'
+import { paidShare } from '@/lib/refundMath'
+import { recalcOrderDue } from '@/lib/dueBalance'
 
 export type ReturnItem = {
   product_id: number
@@ -47,11 +49,28 @@ export async function ProcessReturn(payload: ReturnPayload) {
     if (!Number.isFinite(rawDiscount) || rawDiscount < 0) throw new Error('Enter a valid discount')
     const exchangeDiscount = return_type === 'exchange' ? Math.round(rawDiscount * 100) / 100 : 0
 
+    // The return always belongs to the same shop as the original order —
+    // stock gets restored/deducted there, not wherever the current user
+    // happens to be scoped to (relevant for a CEO processing a return
+    // on behalf of a franchise).
+    const order = await prisma.tbl_order.findUnique({
+      where: { order_id },
+      select: { shop_id: true, grand_total: true, sub_total: true, customer_name: true },
+    })
+    if (!order) throw new Error('Original order not found')
+    const shopId = order.shop_id
+
+    // A discounted sale: the customer paid only this share of the item prices.
+    // Refunds already pay back that share; an exchange is valued the same way,
+    // so a 4000 coat sold with 300 off counts as 3700 when it comes back.
+    const share = paidShare(Number(order.grand_total), Number(order.sub_total))
+    const paidPrice = (unitPrice: number) => Math.round(unitPrice * share * 100) / 100
+
     if (return_type === 'exchange') {
       if (!exchange_items || exchange_items.length === 0) {
         throw new Error('Exchange items are required for exchange return type')
       }
-      const returnTotal   = returned_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
+      const returnTotal   = returned_items.reduce((s, i) => s + i.qty * paidPrice(i.unit_price), 0)
       const exchangeTotal = exchange_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
       if (exchangeDiscount > exchangeTotal) {
         throw new Error('The discount is more than the exchange items are worth')
@@ -59,21 +78,10 @@ export async function ProcessReturn(payload: ReturnPayload) {
       const exchangeNet = exchangeTotal - exchangeDiscount
       if (Math.abs(returnTotal - exchangeNet) > returnTotal * 0.05 + 1) {
         throw new Error(
-          `Exchange value mismatch: returned ${returnTotal.toFixed(2)} vs exchange ${exchangeNet.toFixed(2)}${exchangeDiscount ? ` after ${exchangeDiscount.toFixed(2)} discount` : ''}`
+          `Exchange value mismatch: returned ${returnTotal.toFixed(2)}${share < 1 ? ' (as paid, after the sale discount)' : ''} vs exchange ${exchangeNet.toFixed(2)}${exchangeDiscount ? ` after ${exchangeDiscount.toFixed(2)} discount` : ''}`
         )
       }
     }
-
-    // The return always belongs to the same shop as the original order —
-    // stock gets restored/deducted there, not wherever the current user
-    // happens to be scoped to (relevant for a CEO processing a return
-    // on behalf of a franchise).
-    const order = await prisma.tbl_order.findUnique({
-      where: { order_id },
-      select: { shop_id: true },
-    })
-    if (!order) throw new Error('Original order not found')
-    const shopId = order.shop_id
 
     const scope = await getShopScope()
     if (!scope.isSuperAdmin && scope.shopId !== shopId) {
@@ -106,7 +114,11 @@ export async function ProcessReturn(payload: ReturnPayload) {
     })
 
     // ── 2. Insert returned items + restore inventory ─────────────────────────
-    for (const item of returned_items) {
+    // Refunds keep the list price here (the paid share is applied when they
+    // are read). Exchanges store what the customer actually paid, so every
+    // report's exchange difference (given − discount − returned) is right.
+    for (const listed of returned_items) {
+      const item = return_type === 'exchange' ? { ...listed, unit_price: paidPrice(listed.unit_price) } : listed
       await prisma.$executeRaw`
         INSERT INTO tbl_return_item (
           return_id, product_id, product_name, product_code,
@@ -169,12 +181,32 @@ export async function ProcessReturn(payload: ReturnPayload) {
     }
 
     const totalReturned = returned_items.reduce((s, i) => s + i.qty * i.unit_price, 0)
+
+    // A refund on a sale that still has a due comes off the due first; only
+    // the rest is handed back. Logged so the due's history explains the drop.
+    let offDue = 0
+    if (return_type === 'payment') {
+      const { before, after } = await recalcOrderDue(order_id)
+      offDue = Math.round((before - after) * 100) / 100
+      if (offDue > 0.004) {
+        await prisma.tbl_due_payment.create({
+          data: {
+            shop_id: shopId, kind: 'customer', order_id, party_name: order.customer_name,
+            entry_type: 'return', amount: offDue, payment_method: 'return',
+            reference: `RET-${returnRecord.return_no}`, note: 'Refunded items taken off the balance due',
+            created_by: processed_by || 'Staff',
+          },
+        })
+      }
+    }
+    const refundValue = Math.round(returned_items.reduce((s, i) => s + i.qty * paidPrice(i.unit_price), 0) * 100) / 100
+    const cashBack = Math.max(0, Math.round((refundValue - offDue) * 100) / 100)
     await logActivity({
       action: return_type === 'payment' ? 'refund.process' : 'exchange.process',
       entityType: 'return',
       entityId: returnRecord.return_id,
       description: return_type === 'payment'
-        ? `Refund #${returnRecord.return_no} for order #${order_id} — ${returned_items.length} item(s), ${totalReturned.toFixed(2)} refunded via ${refund_method || 'cash'}`
+        ? `Refund #${returnRecord.return_no} for order #${order_id} — ${returned_items.length} item(s), ${totalReturned.toFixed(2)} refunded via ${refund_method || 'cash'}${offDue > 0 ? ` (${offDue.toFixed(2)} taken off the due, ${cashBack.toFixed(2)} handed back)` : ''}`
         : `Exchange #${returnRecord.return_no} for order #${order_id} — ${returned_items.length} returned, ${exchange_items?.length ?? 0} exchanged`,
       shopIdOverride: shopId,
     })
@@ -183,8 +215,12 @@ export async function ProcessReturn(payload: ReturnPayload) {
       success:   true,
       return_id: returnRecord.return_id,
       return_no: returnRecord.return_no,
+      due_reduced: offDue,
+      cash_back: return_type === 'payment' ? cashBack : 0,
       message: return_type === 'payment'
-        ? 'Payment return processed successfully. Stock restored.'
+        ? (offDue > 0
+            ? `Refund done. ${offDue.toFixed(2)} taken off the customer's due${cashBack > 0 ? `, give back ${cashBack.toFixed(2)}` : ' — nothing to hand back'}. Stock restored.`
+            : 'Payment return processed successfully. Stock restored.')
         : 'Exchange processed successfully. Stock updated.',
     }
   } catch (err: any) {

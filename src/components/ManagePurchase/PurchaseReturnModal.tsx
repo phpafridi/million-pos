@@ -150,6 +150,20 @@ export default function PurchaseReturnModal({ info, mode, onClose, onDone }: Pro
                     <td colSpan={danger ? 6 : 7} className="text-right" style={{ color: '#555' }}>Purchase total after this</td>
                     <td className="text-right"><b>{r2(info.grand_total - info.returned_amount - total).toFixed(2)}</b></td>
                   </tr>
+                  {info.due_amount > 0 && total > 0 && (
+                    <>
+                      <tr>
+                        <td colSpan={danger ? 6 : 7} className="text-right" style={{ color: '#b45309' }}>
+                          Taken off what you still owe the supplier ({info.due_amount.toFixed(2)} owed)
+                        </td>
+                        <td className="text-right" style={{ color: '#b45309' }}>−{Math.min(total, info.due_amount).toFixed(2)}</td>
+                      </tr>
+                      <tr>
+                        <td colSpan={danger ? 6 : 7} className="text-right"><b>Supplier gives back / credits</b></td>
+                        <td className="text-right"><b>{r2(Math.max(0, total - info.due_amount)).toFixed(2)}</b></td>
+                      </tr>
+                    </>
+                  )}
                 </tfoot>
               </table>
             </div>

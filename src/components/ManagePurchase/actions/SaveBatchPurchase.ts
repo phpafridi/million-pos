@@ -7,6 +7,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { nextPurchaseNumber } from '@/lib/documentNumbers'
 import { toFriendlyError } from '@/lib/friendlyError'
+import { splitPayment } from '@/lib/dues'
 
 export type BatchItem = {
   product_id: number
@@ -24,6 +25,8 @@ export type BatchPurchasePayload = {
   supplier_id: number
   purchase_ref: string
   payment_method: string
+  // Part payment: what was paid to the supplier now; the rest is owed. Leave out = paid in full.
+  paid_amount?: number
   purchase_date?: string
   cart: BatchItem[]
   shop_id_override?: number // only honored for super admins, via a shop-switcher control
@@ -49,6 +52,14 @@ export async function SaveBatchPurchase(data: BatchPurchasePayload) {
     if (!supplier) throw new Error('Supplier not found')
 
     const grandTotal = data.cart.reduce((sum, item) => sum + item.qty * item.buying_price, 0)
+
+    // Part payment: NULL paid_amount = paid in full (as before)
+    let paidAtPurchase: number | null = null
+    let dueAmount = 0
+    if (data.paid_amount !== undefined && data.paid_amount !== null) {
+      const split = splitPayment(grandTotal, Number(data.paid_amount))
+      if (split.due > 0.005) { paidAtPurchase = split.paid; dueAmount = split.due }
+    }
 
     // ── 2. Fetch all product details upfront ─────────────────────────────────
     const productIds = data.cart.map(i => i.product_id)
@@ -76,11 +87,11 @@ export async function SaveBatchPurchase(data: BatchPurchasePayload) {
       INSERT INTO tbl_purchase (
         shop_id, purchase_order_number, supplier_id, supplier_name,
         grand_total, purchase_ref, payment_method, payment_ref,
-        purchase_by, datetime
+        purchase_by, datetime, paid_amount, due_amount
       ) VALUES (
         ${shopId}, ${purchaseOrderNumber}, ${data.supplier_id}, ${supplier.supplier_name},
         ${grandTotal}, ${data.purchase_ref}, ${data.payment_method}, '',
-        'Admin', ${purchaseDate}
+        'Admin', ${purchaseDate}, ${paidAtPurchase}, ${dueAmount}
       )
     `
 
@@ -209,7 +220,7 @@ export async function SaveBatchPurchase(data: BatchPurchasePayload) {
       action: 'purchase.create',
       entityType: 'purchase',
       entityId: purchaseId,
-      description: `Purchase recorded — ${data.cart.length} item(s), ref: ${data.purchase_ref || 'n/a'}, supplier #${data.supplier_id}`,
+      description: `Purchase recorded — ${data.cart.length} item(s), ref: ${data.purchase_ref || 'n/a'}, supplier #${data.supplier_id}${dueAmount > 0 ? `, paid ${paidAtPurchase?.toFixed(2)}, owed ${dueAmount.toFixed(2)}` : ''}`,
       shopIdOverride: shopId,
     })
 
@@ -231,8 +242,11 @@ export async function SaveBatchPurchase(data: BatchPurchasePayload) {
 
     return {
       success: true,
-      message: 'Batch purchase saved successfully',
+      message: dueAmount > 0
+        ? `Purchase saved — ${dueAmount.toFixed(2)} still owed to ${supplier.supplier_name}`
+        : 'Batch purchase saved successfully',
       purchase_id: purchaseId,
+      due_amount: dueAmount,
     }
   } catch (err: any) {
     console.error('❌ SaveBatchPurchase error:', err)

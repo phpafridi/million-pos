@@ -33,6 +33,8 @@ type Props = {
   processedBy: string
   /** Share of the list price the customer actually paid (order discount) — 1 when no discount. */
   paidShare?: number
+  /** What the customer still owes on this sale — a refund comes off it first. */
+  dueAmount?: number
 }
 
 export default function ReturnModal({
@@ -44,6 +46,7 @@ export default function ReturnModal({
   onSuccess,
   processedBy,
   paidShare = 1,
+  dueAmount = 0,
 }: Props) {
   const [returnType, setReturnType] = useState<'payment' | 'exchange'>('payment')
   const [refundMethod, setRefundMethod] = useState<'cash' | 'card' | 'bank_transfer' | 'easypaisa' | 'jazzcash' | 'store_credit'>('cash')
@@ -128,10 +131,11 @@ export default function ReturnModal({
     }
 
     if (returnType === 'exchange') {
-      const diff = Math.abs(returnTotal - exchangeNet)
-      if (diff > returnTotal * 0.05 + 1) {
+      // the returned item counts at what the customer actually paid for it
+      const diff = Math.abs(refundAmount - exchangeNet)
+      if (diff > refundAmount * 0.05 + 1) {
         toast.error(
-          `Amount mismatch: Return value is ${returnTotal.toFixed(2)} but exchange value is ${exchangeNet.toFixed(2)}${exchangeDiscount ? ' after discount' : ''}`
+          `Amount mismatch: Return value is ${refundAmount.toFixed(2)}${saleDiscountShare > 0 ? ' (as paid, after the sale discount)' : ''} but exchange value is ${exchangeNet.toFixed(2)}${exchangeDiscount ? ' after discount' : ''}`
         )
         return
       }
@@ -295,7 +299,7 @@ export default function ReturnModal({
                     <strong>{returnTotal.toFixed(2)}</strong>
                   </td>
                 </tr>
-                {returnType === 'payment' && saleDiscountShare > 0 && (
+                {saleDiscountShare > 0 && (
                   <>
                     <tr>
                       <td colSpan={4} className="text-right" style={{ color: '#d9534f' }}>
@@ -304,11 +308,29 @@ export default function ReturnModal({
                       <td className="text-right" style={{ color: '#d9534f' }}>-{saleDiscountShare.toFixed(2)}</td>
                     </tr>
                     <tr>
-                      <td colSpan={4} className="text-right"><strong>Refund to Customer:</strong></td>
+                      <td colSpan={4} className="text-right"><strong>{returnType === 'payment' ? 'Refund to Customer:' : 'Returned value (as paid):'}</strong></td>
                       <td className="text-right"><strong style={{ fontSize: 15 }}>{refundAmount.toFixed(2)}</strong></td>
                     </tr>
                   </>
                 )}
+                {returnType === 'payment' && dueAmount > 0 && refundAmount > 0 && (() => {
+                  const offDue = Math.min(refundAmount, dueAmount)
+                  const back = Math.max(0, Math.round((refundAmount - offDue) * 100) / 100)
+                  return (
+                    <>
+                      <tr>
+                        <td colSpan={4} className="text-right" style={{ color: '#b45309' }}>
+                          Taken off the customer&apos;s balance due ({dueAmount.toFixed(2)} owed):
+                        </td>
+                        <td className="text-right" style={{ color: '#b45309' }}>-{offDue.toFixed(2)}</td>
+                      </tr>
+                      <tr>
+                        <td colSpan={4} className="text-right"><strong>Give back to customer:</strong></td>
+                        <td className="text-right"><strong style={{ fontSize: 15, color: back > 0 ? '#15803d' : '#6b7280' }}>{back.toFixed(2)}</strong></td>
+                      </tr>
+                    </>
+                  )
+                })()}
               </tfoot>
             </table>
 
@@ -319,7 +341,7 @@ export default function ReturnModal({
                 <h5>
                   <strong>Select Exchange Products</strong>{' '}
                   <small className="text-muted">
-                    (Exchange value must match return value: {returnTotal.toFixed(2)})
+                    (Exchange value must match return value: {refundAmount.toFixed(2)}{saleDiscountShare > 0 ? ' — what the customer paid after the sale discount' : ''})
                   </small>
                 </h5>
 
@@ -432,11 +454,11 @@ export default function ReturnModal({
                       <tr>
                         <td colSpan={3} className="text-right">
                           <strong>Exchange total after discount:</strong>
-                          <div style={{ fontSize: 11, color: '#888' }}>Returned value {returnTotal.toFixed(2)}</div>
+                          <div style={{ fontSize: 11, color: '#888' }}>Returned value {refundAmount.toFixed(2)}{saleDiscountShare > 0 ? ' (as paid)' : ''}</div>
                         </td>
                         <td
                           className={`text-right font-bold ${
-                            Math.abs(exchangeNet - returnTotal) > returnTotal * 0.05 + 1
+                            Math.abs(exchangeNet - refundAmount) > refundAmount * 0.05 + 1
                               ? 'text-danger'
                               : 'text-success'
                           }`}

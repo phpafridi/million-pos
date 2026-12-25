@@ -123,6 +123,13 @@ export const navigationMenus: NavItem[] = [
     ],
   },
   {
+    title: 'Dues',
+    children: [
+      { title: 'Dues (customers & suppliers)', path: '/dashboard/dues' },
+      { title: 'Receive / Pay a Due', path: 'action:receive-due' },
+    ],
+  },
+  {
     title: 'Report',
     children: [
       { title: 'Sales Report', path: '/dashboard/reports/sales-report' },

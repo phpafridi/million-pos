@@ -10,6 +10,8 @@ import { FetchPurchaseReturnInfo } from './actions/PurchaseReturnActions'
 import type { PurchaseReturnInfo, PurchaseReturnRecord } from './actions/PurchaseReturnActions'
 import PurchaseReturnModal from './PurchaseReturnModal'
 import { SETTLEMENTS, STATUS_LABEL } from '@/lib/purchaseReturn'
+import DueBox from '../dues/DueBox'
+import type { DueDetail } from '../dues/actions/DueActions'
 
 type PurchaseDetail = {
   purchase_product_id: number
@@ -61,6 +63,8 @@ export default function ViewInvoice({ id }: Props) {
   const [info, setInfo] = useState<PurchaseReturnInfo | null>(null)
   const [modal, setModal] = useState<'return' | 'cancel' | null>(null)
   const [reload, setReload] = useState(0)
+  // Part-paid purchase: what was paid and what is still owed (null = paid in full)
+  const [dueInfo, setDueInfo] = useState<DueDetail | null>(null)
 
   const getDisplayQuantity = (detail: PurchaseDetail) => {
     const packetSize = detail.packet_size
@@ -305,6 +309,20 @@ export default function ViewInvoice({ id }: Props) {
                             </tr>
                           </>
                         )}
+                        {dueInfo && dueInfo.paid_at_start !== null && (
+                          <>
+                            <tr>
+                              <td colSpan={2}></td>
+                              <td colSpan={anyReturned ? 3 : 2}>PAID</td>
+                              <td>{(dueInfo.paid_at_start + dueInfo.received_later).toFixed(2)}</td>
+                            </tr>
+                            <tr>
+                              <td colSpan={2}></td>
+                              <td colSpan={anyReturned ? 3 : 2} style={{ color: dueInfo.due > 0 ? '#b45309' : '#15803d' }}>OWED TO SUPPLIER</td>
+                              <td style={{ color: dueInfo.due > 0 ? '#b45309' : '#15803d', fontWeight: 700 }}>{dueInfo.due > 0 ? dueInfo.due.toFixed(2) : 'PAID'}</td>
+                            </tr>
+                          </>
+                        )}
                       </tfoot>
                     </table>
 
@@ -336,6 +354,10 @@ export default function ViewInvoice({ id }: Props) {
             </div>
           </div>
         </div>
+      </div>
+
+      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 15px' }}>
+        <DueBox kind="supplier" id={Number(id)} number={purchase.purchase_order_number} refreshKey={reload} onChange={setDueInfo} />
       </div>
 
       {/* Printable return notes (one per return), hidden on screen */}

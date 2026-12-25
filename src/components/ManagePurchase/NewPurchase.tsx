@@ -15,6 +15,7 @@ import DraftBanner from '../shared/DraftBanner'
 import { useDraft } from '@/lib/useDraft'
 import { localDateString, dateWithCurrentTime } from '@/lib/dateTime'
 import { useOnlineStatus } from '@/lib/useOnlineStatus'
+import PartyPicker from '../shared/PartyPicker'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -34,6 +35,8 @@ type Product = {
 type Supplier = {
   supplier_id: number
   supplier_name: string
+  company_name?: string
+  phone?: string
 }
 
 type CartItem = {
@@ -84,6 +87,9 @@ export default function NewPurchase() {
   const [purchaseDate, setPurchaseDate]   = useState(localDateString())
   const [purchaseRef, setPurchaseRef]     = useState('')
   const [paymentMethod, setPaymentMethod] = useState('cash')
+  // Part payment to the supplier: pay some now, the rest is owed (shown under Dues)
+  const [partPaid, setPartPaid] = useState(false)
+  const [paidNow, setPaidNow] = useState('')
   const [loading, setLoading]             = useState(false)
   const [showHints, setShowHints]         = useState(false)
   const [editPriceRow, setEditPriceRow]   = useState<{ id: number; field: 'buying_price' | 'selling_price' } | null>(null)
@@ -93,7 +99,7 @@ export default function NewPurchase() {
   const [batchHighlightedIdx, setBatchHighlightedIdx] = useState(-1) // -1 = "New Batch" option
 
   const searchRef   = useRef<HTMLInputElement>(null)
-  const supplierRef = useRef<HTMLSelectElement>(null)
+  const supplierRef = useRef<HTMLInputElement>(null)
   const submitRef   = useRef<HTMLButtonElement>(null)
   const qtyRefs     = useRef<Record<number, HTMLInputElement | null>>({})
 
@@ -382,6 +388,7 @@ export default function NewPurchase() {
       supplier_id:    Number(selectedSupplier),
       purchase_ref:   purchaseRef,
       payment_method: paymentMethod,
+      paid_amount:    partPaid ? Math.max(0, Number(paidNow) || 0) : undefined,
       shop_id_override: activeShopId,
       purchase_date:  dateWithCurrentTime(purchaseDate),
       cart: cart.map(item => ({
@@ -400,6 +407,7 @@ export default function NewPurchase() {
     const resetForm = () => {
       draft.clear()
       setCart([]); setPurchaseRef(''); setSelectedSupplier('')
+      setPartPaid(false); setPaidNow('')
       setPurchaseDate(localDateString())
       setSelectedCartRow(-1)
       searchRef.current?.focus()
@@ -840,18 +848,24 @@ export default function NewPurchase() {
               {/* Supplier */}
               <div className="pur-section">
                 <div className="pur-section-title">Supplier <span className="pur-kbd">F3</span></div>
-                <select
+                {/* Pick a supplier by name / phone, or add a new one on the spot */}
+                <PartyPicker
                   ref={supplierRef}
+                  kind="supplier"
                   className="pur-control"
-                  value={selectedSupplier}
-                  onChange={e => setSelectedSupplier(e.target.value)}
-                  required
-                >
-                  <option value="">Select Supplier…</option>
-                  {suppliers.map(s => (
-                    <option key={s.supplier_id} value={s.supplier_id}>{s.supplier_name}</option>
-                  ))}
-                </select>
+                  overrideShopId={activeShopId}
+                  placeholder="Select Supplier…"
+                  items={suppliers.map(s => ({
+                    id: s.supplier_id, name: s.supplier_name, phone: s.phone || '',
+                    sub: s.company_name && s.company_name.trim().toLowerCase() !== s.supplier_name.trim().toLowerCase() ? s.company_name : '',
+                  }))}
+                  value={selectedSupplier ? Number(selectedSupplier) : null}
+                  onChange={id => setSelectedSupplier(String(id))}
+                  onAdded={p => {
+                    setSuppliers(list => list.some(s => s.supplier_id === p.id) ? list : [...list, { supplier_id: p.id, supplier_name: p.name, phone: p.phone }])
+                    setSelectedSupplier(String(p.id))
+                  }}
+                />
               </div>
 
               {/* Date + Ref */}
@@ -907,6 +921,33 @@ export default function NewPurchase() {
                   <span style={{ color: '#1a9c5c', fontWeight: 700, fontSize: 14 }}>Grand Total</span>
                   <span className="pur-grand">{grandTotal.toFixed(2)}</span>
                 </div>
+
+                {/* Part payment — the rest is owed to the supplier */}
+                {cart.length > 0 && (() => {
+                  const paidValue = Math.max(0, Number(paidNow) || 0)
+                  const owed = Math.max(0, Math.round((grandTotal - paidValue) * 100) / 100)
+                  return (
+                    <div style={{ marginTop: 10, padding: '8px 10px', borderRadius: 6, background: partPaid ? '#fff7ed' : '#f9fafb', border: `1px solid ${partPaid ? '#fdba74' : '#e5e7eb'}` }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 7, margin: 0, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', color: '#374151' }}>
+                        <input type="checkbox" checked={partPaid} style={{ margin: 0 }}
+                          onChange={e => { setPartPaid(e.target.checked); if (e.target.checked && paidNow === '') setPaidNow('0') }} />
+                        Part payment — the rest stays owed to the supplier
+                      </label>
+                      {partPaid && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+                          <div style={{ fontSize: 12, color: '#374151' }}>Paid now</div>
+                          <input type="number" min={0} step="0.01" className="pur-control" style={{ width: 130, fontWeight: 700 }}
+                            value={paidNow} onChange={e => setPaidNow(e.target.value)} onFocus={e => e.target.select()} />
+                          <div style={{ fontSize: 12.5, color: paidValue >= grandTotal ? '#15803d' : '#9a3412' }}>
+                            {paidValue >= grandTotal
+                              ? <><i className="fa fa-check" /> Paid in full</>
+                              : <>Owed to supplier: <b>{owed.toFixed(2)}</b></>}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
 
                 {/* Per-product margin preview */}
                 {cart.length > 0 && (

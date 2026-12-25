@@ -211,6 +211,11 @@ export default function ManageOrder() {
                                 <s style={{ color: '#999' }}>{order.grand_total}</s> − {order.refunded_amount} refunded
                               </div>
                             )}
+                            {order.due_amount > 0 && (
+                              <div><span title="Still owed by the customer" style={{ fontSize: 10.5, fontWeight: 700, color: '#b45309', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 8, padding: '0 6px', whiteSpace: 'nowrap' }}>
+                                Due {currency} {order.due_amount.toFixed(2)}
+                              </span></div>
+                            )}
                             {(order.exchange_discount > 0 || Math.abs(order.exchange_diff) > 0.005) && (
                               <div style={{ fontSize: 11, color: '#5b21b6' }}>
                                 exchange {order.exchange_diff >= 0 ? '+' : ''}{Number(order.exchange_diff.toFixed(2))}{order.exchange_discount > 0 ? ` (discount ${order.exchange_discount})` : ''}

@@ -66,6 +66,8 @@ type PrintReceiptProps = {
   }[]
   /** Marks the slip as a copy printed later from the order/invoice page. */
   isReprint?: boolean
+  /** Part-paid sale: what the customer still owes now (reprints). */
+  balanceDue?: number
 }
 
 type PrinterLayout = {
@@ -119,6 +121,7 @@ export default function PrintReceipt({
   refund,
   exchanges,
   isReprint,
+  balanceDue,
 }: PrintReceiptProps) {
   const refundAmt = Math.max(0, Number(refund?.amount) || 0)
   const refundList = Math.max(refundAmt, Number(refund?.listAmount) || 0)
@@ -332,7 +335,12 @@ export default function PrintReceipt({
         <Text size={{ width: 2, height: 2 }}>
           {currency}{Math.max(0, paidAmount - deducted).toFixed(2)}
         </Text>
-        {refundAmt > 0 ? (
+        {balanceDue !== undefined && balanceDue > 0.005 ? (
+          <>
+            <Text bold={true}>Partial Payment</Text>
+            <Text bold={true}>Balance Due: {currency}{balanceDue.toFixed(2)}</Text>
+          </>
+        ) : refundAmt > 0 ? (
           <Text bold={true}>{refundAmt >= grandTotal - 0.005 ? 'Refunded' : 'Partially Refunded'}</Text>
         ) : paidAmount >= grandTotal ? (
           <Text bold={true}>Payment Complete</Text>
@@ -382,7 +390,9 @@ export default function PrintReceipt({
           <>
             {refundAmt > 0 && <Row left="Refunded" right={`- ${currency}${refundAmt.toFixed(2)}`} />}
             {hasExchange && <Row left="Exchange difference" right={`${exchDiff >= 0 ? '+ ' : '- '}${currency}${Math.abs(exchDiff).toFixed(2)}`} />}
-            <Row left="Net Paid" right={`${currency}${Math.max(0, paidAmount - deducted).toFixed(2)}`} />
+            {balanceDue !== undefined
+              ? <Row left="Balance Due" right={`${currency}${Math.max(0, balanceDue).toFixed(2)}`} />
+              : <Row left="Net Paid" right={`${currency}${Math.max(0, paidAmount - deducted).toFixed(2)}`} />}
           </>
         ) : paidAmount >= grandTotal ? (
           <Row left="Change" right={`${currency}${changeAmount.toFixed(2)}`} />

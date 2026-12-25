@@ -10,6 +10,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { traceLines, planEdit, round2 } from '@/lib/purchaseEdit'
 import type { DetailRow, BatchRow, LineEdit, NewItemInput } from '@/lib/purchaseEdit'
+import { recalcPurchaseDue } from '@/lib/dueBalance'
 
 // NOTE: a 'use server' file may only export async functions (types are fine).
 // Constants and the helper below are deliberately not exported.
@@ -415,6 +416,8 @@ export async function UpdatePurchase(purchaseId: number, payload: UpdatePurchase
           SET supplier_id = ${supplierId}, supplier_name = ${supplierName}, purchase_ref = ${ref},
               payment_method = ${paymentMethod}, grand_total = CAST(${plan.grandTotal} AS DECIMAL(10,2))
           WHERE purchase_id = ${purchaseId}`
+        // A part-paid purchase: the amount owed follows the new total.
+        await recalcPurchaseDue(purchaseId, tx)
 
         // A warehouse already issued a GRN for the original quantities; what
         // was added now gets its own, rather than rewriting a signed-off document.

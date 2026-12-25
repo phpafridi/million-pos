@@ -37,6 +37,9 @@ export default async function FetchPurchaseHistory() {
       returned_amount: Number(purchase.returned_amount ?? 0), // sent back to the supplier
       net_total: Math.round((Number(purchase.grand_total) - Number(purchase.returned_amount ?? 0)) * 100) / 100,
       status: purchase.status || 'active',
+      // part payment (NULL paid_amount = paid in full)
+      paid_amount: purchase.paid_amount === null ? null : Number(purchase.paid_amount),
+      due_amount: Number(purchase.due_amount ?? 0),
       datetime: purchase.datetime.toISOString(),
       details: purchase.details.map(detail => ({
         ...detail,

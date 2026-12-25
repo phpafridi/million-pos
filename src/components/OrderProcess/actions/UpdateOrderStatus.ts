@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { logActivity } from '@/lib/auditLog'
 import { getShopScope } from '@/lib/getShopScope'
 import { nextInvoiceNumber } from '@/lib/documentNumbers'
+import { recalcOrderDue } from '@/lib/dueBalance'
 
 export async function updateOrderStatus(orderId: number, status: number) {
   const scope = await getShopScope()
@@ -45,6 +46,9 @@ export async function updateOrderStatus(orderId: number, status: number) {
         })
       }
     }
+
+    // A cancelled sale owes nothing.
+    await recalcOrderDue(orderId)
 
     await logActivity({
       action: 'order.cancel',

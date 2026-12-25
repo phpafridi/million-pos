@@ -19,6 +19,12 @@ import { useDraft } from '@/lib/useDraft'
 import { localDateString, dateWithCurrentTime } from '@/lib/dateTime'
 import { useOnlineStatus } from '@/lib/useOnlineStatus'
 import { FetchProductBatches, ProductBatch } from './actions/FetchProductBatches'
+import { isWalkInCustomer } from '@/lib/dues'
+import PartyPicker from '../shared/PartyPicker'
+
+// Member-card scanning at the till. Hidden for now — set to true to bring the
+// "Scan member card" box (and card-verified points redemption) back.
+const SHOW_CARD_SCAN = false
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -48,6 +54,7 @@ type Customer = {
   is_gold_member?: boolean
   loyalty_points?: number
   card_number?: string
+  phone?: string
 }
 
 type PriceType = 'base' | 'special' | 'tier' | 'custom' | 'batch'
@@ -168,6 +175,8 @@ export default function NewSale() {
   const [redeemValuePerPoint, setRedeemValuePerPoint] = useState(1)
   const [loyaltyEnabled, setLoyaltyEnabled] = useState(true)
   const [processWithoutPayment, setProcessWithoutPayment] = useState(false)
+  // Part payment: customer pays some now, the rest is kept as a due on them
+  const [allowDue, setAllowDue] = useState(false)
   const [paymentMethod, setPaymentMethod] = useState('cash')
   const [saleRef, setSaleRef]           = useState('')
   const [saleNote, setSaleNote]         = useState('')
@@ -256,7 +265,7 @@ export default function NewSale() {
       })))
     })
     FetchCustomerData(activeShopId).then(res => {
-      const mapped = (res || []).map((c: any) => ({ customer_id: c.customer_id, customer_name: c.customer_name, discount: n(c.discount || '0'), is_gold_member: Boolean(c.is_gold_member), loyalty_points: Number(c.loyalty_points || 0) }))
+      const mapped = (res || []).map((c: any) => ({ customer_id: c.customer_id, customer_name: c.customer_name, discount: n(c.discount || '0'), is_gold_member: Boolean(c.is_gold_member), loyalty_points: Number(c.loyalty_points || 0), phone: c.phone && c.phone !== '00' ? String(c.phone) : '' }))
       setCustomers(mapped)
       // Default to the shop's real seeded "walkin" customer (every shop
       // has one) rather than just assuming it's first in the list —
@@ -466,9 +475,13 @@ export default function NewSale() {
   const paid           = n(paidAmount)
   const change         = processWithoutPayment ? 0 : paid - grandTotal
   // Submit is disabled when: loading, cart empty, OR (not pending + not processWithoutPayment + paid < grandTotal)
-  const paidInsufficient = !processWithoutPayment && paymentMethod !== 'pending' && (paidAmount === '' || paid < grandTotal)
+  const paidInsufficient = !processWithoutPayment && paymentMethod !== 'pending' && !allowDue && (paidAmount === '' || paid < grandTotal)
+  // A due needs a named customer — Walking Client can't owe money
+  const customerIsWalkIn = isWalkInCustomer(selectedCustomer?.customer_id, selectedCustomer?.customer_name)
+  const dueNow = allowDue && !processWithoutPayment && paymentMethod !== 'pending' ? Math.max(0, Math.round((grandTotal - paid) * 100) / 100) : 0
+  const dueBlocked = dueNow > 0 && customerIsWalkIn
   const online = useOnlineStatus()
-  const submitDisabled = loading || cart.length === 0 || paidInsufficient
+  const submitDisabled = loading || cart.length === 0 || paidInsufficient || dueBlocked
 
   // ── draft (survives restart / crash; user chooses Resume or Discard) ─────
   const draftUserId = (session?.user as any)?.id ?? session?.user?.email ?? null
@@ -601,6 +614,7 @@ export default function NewSale() {
     const walkinReset = customers.find((c) => c.customer_name?.toLowerCase() === 'walkin')
     setSelectedCustomer(walkinReset ?? { customer_id: 0, customer_name: 'Walking Client', discount: 0 })
     setProcessWithoutPayment(false)
+    setAllowDue(false)
     setSaleRef('')
     setSaleNote('')
     setPaymentTxnId('')
@@ -613,7 +627,8 @@ export default function NewSale() {
     for (const item of cart) {
       if (isNaN(item.qty) || item.qty <= 0) { setError(`Invalid qty for ${item.product.product_name}`); return }
     }
-    if (!processWithoutPayment && paid < grandTotal) { setError('Paid amount is less than grand total'); return }
+    if (!processWithoutPayment && !allowDue && paid < grandTotal) { setError('Paid amount is less than grand total'); return }
+    if (dueBlocked) { setError('Select the customer first — a remaining amount (due) must be against a named customer.'); return }
 
     setLoading(true)
     const key = newClientKey()
@@ -627,6 +642,7 @@ export default function NewSale() {
         payment_txn_id: usesAccount ? paymentTxnId.trim() : '',
         note: saleNote.trim(),
         paid_amount: processWithoutPayment ? 0 : paid,
+        allow_due: dueNow > 0,
         discount: discountAmt,
         sale_date: dateWithCurrentTime(saleDate),
         shop_id_override: activeShopId,
@@ -1092,15 +1108,26 @@ export default function NewSale() {
               <div className="pos-right-section">
                 <div className="pos-section-title">Customer</div>
                 <div className="pos-customer-row">
-                  <div style={{
-                    flex: 1, border: '1px solid #d1d5db', borderRadius: 6, padding: '7px 11px', fontSize: 13,
-                    background: cardVerified ? '#eefbf1' : '#f9fafb', color: cardVerified ? '#1a7a3c' : '#6b7280',
-                  }}>
-                    {cardVerified && selectedCustomer?.customer_id
-                      ? <><i className="fa fa-check-circle" style={{ marginRight: 6 }}></i>{selectedCustomer.customer_name}</>
-                      : 'Walking Client'}
-                  </div>
-                  <input
+                  {/* Pick any customer by name / phone, or add a new one on the spot */}
+                  <PartyPicker
+                    ref={SHOW_CARD_SCAN ? undefined : customerRef}
+                    kind="customer"
+                    className="pos-control"
+                    overrideShopId={activeShopId}
+                    items={customers.map(c => ({ id: c.customer_id, name: c.customer_name?.toLowerCase() === 'walkin' ? 'Walking Client' : c.customer_name, phone: c.phone }))}
+                    value={selectedCustomer?.customer_id ?? null}
+                    onChange={id => {
+                      const c = customers.find(x => x.customer_id === id)
+                      if (c) { setSelectedCustomer(c); setCardVerified(false) }
+                    }}
+                    onAdded={p => {
+                      const c: Customer = { customer_id: p.id, customer_name: p.name, discount: p.discount, phone: p.phone, is_gold_member: false, loyalty_points: 0 }
+                      setCustomers(list => list.some(x => x.customer_id === p.id) ? list : [...list, c])
+                      setSelectedCustomer(customers.find(x => x.customer_id === p.id) ?? c)
+                      setCardVerified(false)
+                    }}
+                  />
+                  {SHOW_CARD_SCAN && <input
                     ref={customerRef}
                     type="text"
                     placeholder="Scan member card…"
@@ -1125,8 +1152,8 @@ export default function NewSale() {
                     }}
                     className="pos-control"
                     style={{ width: 180, fontSize: 12 }}
-                  />
-                  {cardVerified && selectedCustomer?.customer_id > 0 && (
+                  />}
+                  {SHOW_CARD_SCAN && cardVerified && selectedCustomer?.customer_id > 0 && (
                     <button
                       type="button"
                       className="btn btn-xs btn-default"
@@ -1200,7 +1227,7 @@ export default function NewSale() {
                     ) : <span style={{ color: '#3a5070' }}>—</span>}
                   </span>
 
-                  {loyaltyEnabled && !cardVerified && selectedCustomer?.is_gold_member && (selectedCustomer?.loyalty_points || 0) > 0 && (
+                  {SHOW_CARD_SCAN && loyaltyEnabled && !cardVerified && selectedCustomer?.is_gold_member && (selectedCustomer?.loyalty_points || 0) > 0 && (
                     <span className="pos-total-value" style={{ fontSize: 10, color: '#9ca3af', fontStyle: 'italic' }}>
                       Scan their member card to redeem points — selecting by name alone isn't enough to verify they're actually here.
                     </span>
@@ -1245,12 +1272,12 @@ export default function NewSale() {
                           <span style={{ color: '#4a6080', fontSize: 11, marginTop: 8, textAlign: 'right' }}>—</span>
                         </>
                       ) : paid < grandTotal ? (
-                        // Short — show red remaining
+                        // Short — show red remaining (orange "Balance due" when kept as a due)
                         <>
-                          <span style={{ color: '#e74c3c', fontSize: 12, fontWeight: 700, marginTop: 8 }}>
-                            ↑ Remaining
+                          <span style={{ color: allowDue ? '#d97706' : '#e74c3c', fontSize: 12, fontWeight: 700, marginTop: 8 }}>
+                            {allowDue ? 'Balance due' : '↑ Remaining'}
                           </span>
-                          <span style={{ color: '#e74c3c', fontSize: 16, fontWeight: 700, marginTop: 8, textAlign: 'right' }}>
+                          <span style={{ color: allowDue ? '#d97706' : '#e74c3c', fontSize: 16, fontWeight: 700, marginTop: 8, textAlign: 'right' }}>
                             {currency} {(grandTotal - paid).toFixed(2)}
                           </span>
                         </>
@@ -1365,6 +1392,28 @@ export default function NewSale() {
                         </button>
                       ))}
                   </div>
+                  {/* Part payment — the rest is kept as a due on the customer */}
+                  {grandTotal > 0 && !processWithoutPayment && (
+                    <div style={{ marginTop: 8, padding: '7px 9px', borderRadius: 6, background: allowDue ? '#fff7ed' : '#f8fafc', border: `1px solid ${allowDue ? '#fdba74' : '#e5e7eb'}` }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 7, margin: 0, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', color: '#374151' }}>
+                        <input type="checkbox" checked={allowDue} onChange={e => setAllowDue(e.target.checked)} style={{ margin: 0 }} />
+                        Part payment — keep the rest as due
+                      </label>
+                      {allowDue && (
+                        dueBlocked ? (
+                          <div style={{ fontSize: 11.5, color: '#dc2626', marginTop: 5 }}>
+                            <i className="fa fa-user-times" style={{ marginRight: 4 }} />Select the customer above — a due must be against a named customer.
+                          </div>
+                        ) : dueNow > 0 ? (
+                          <div style={{ fontSize: 11.5, color: '#9a3412', marginTop: 5 }}>
+                            Paid now <b>{currency} {paid.toFixed(2)}</b> · Due from <b>{selectedCustomer?.customer_name}</b>: <b>{currency} {dueNow.toFixed(2)}</b>
+                          </div>
+                        ) : (
+                          <div style={{ fontSize: 11.5, color: '#6b7280', marginTop: 5 }}>Enter what the customer pays now — the rest becomes their due.</div>
+                        )
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1385,6 +1434,12 @@ export default function NewSale() {
 
             {/* ── Submit ── */}
             <div style={{ padding: '12px 14px', borderTop: '1px solid #e5e7eb', flexShrink: 0 }}>
+              {dueBlocked && cart.length > 0 && (
+                <div style={{ color: '#e74c3c', fontSize: 11, textAlign: 'center', marginBottom: 6, opacity: 0.8 }}>
+                  <i className="fa fa-lock" style={{ marginRight: 4 }} />
+                  Select a customer to keep a due
+                </div>
+              )}
               {paidInsufficient && cart.length > 0 && (
                 <div style={{ color: '#e74c3c', fontSize: 11, textAlign: 'center', marginBottom: 6, opacity: 0.8 }}>
                   <i className="fa fa-lock" style={{ marginRight: 4 }} />

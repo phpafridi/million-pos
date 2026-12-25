@@ -14,6 +14,7 @@ export type SerializedOrder = {
   refunded_amount: number   // money refunded on this order (payment returns)
   exchange_discount: number // discount given on exchanges of this order (detail)
   exchange_diff: number     // exchanges: given − discount − returned
+  due_amount: number        // part payment: what the customer still owes
   sales_person: string
   customer: {
     customer_id: number
@@ -80,6 +81,7 @@ export async function FetchOrders(): Promise<SerializedOrder[]> {
       refunded_amount: refunds.get(order.order_id)?.amount ?? 0,
       exchange_discount: refunds.get(order.order_id)?.exchangeDiscount ?? 0,
       exchange_diff: refunds.get(order.order_id)?.exchangeDiff ?? 0,
+      due_amount: Number(order.due_amount ?? 0),
       sales_person: order.sales_person,
       customer: {
         customer_id: order.customer.customer_id,

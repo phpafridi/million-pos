@@ -18,6 +18,7 @@ export type SerializedInvoice = {
     refunded_amount: number   // money refunded on this invoice (payment returns)
     exchange_discount: number // discount given on exchanges of this invoice (detail)
     exchange_diff: number     // exchanges: given − discount − returned
+    due_amount: number        // part payment: what the customer still owes
     sub_total: number
     discount: number
     discount_amount: number
@@ -64,6 +65,7 @@ export async function FetchInvoices(): Promise<SerializedInvoice[]> {
         refunded_amount: refunds.get(inv.order_id)?.amount ?? 0,
         exchange_discount: refunds.get(inv.order_id)?.exchangeDiscount ?? 0,
         exchange_diff: refunds.get(inv.order_id)?.exchangeDiff ?? 0,
+        due_amount: Number(inv.order.due_amount ?? 0),
         sub_total: Number(inv.order.sub_total),
         discount: Number(inv.order.discount),
         discount_amount: Number(inv.order.discount_amount),

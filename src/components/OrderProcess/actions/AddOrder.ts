@@ -7,6 +7,7 @@ import { nextOrderNumber, nextInvoiceNumber } from '@/lib/documentNumbers'
 import { getServerSession } from 'next-auth'
 import { paymentAccountLabel } from '@/lib/paymentAccountLabel'
 import { authOptions } from '@/lib/auth'
+import { isWalkInCustomer, splitPayment } from '@/lib/dues'
 
 type OrderItem = {
   product_id: number
@@ -24,6 +25,8 @@ type OrderPayload = {
   payment_txn_id?: string             // easypaisa / bank transaction ID (optional)
   note?: string                       // free-text notes on the sale
   paid_amount: number
+  // Part payment: the customer pays paid_amount now and owes the rest (needs a named customer)
+  allow_due?: boolean
   points_redeemed?: number
   discount: number
   sale_date?: string
@@ -138,6 +141,21 @@ export async function AddOrder(payload: OrderPayload) {
       }
     })
 
+    // ── 4b. Part payment: the rest becomes a due on this customer ─────────────
+    const finalTotal = Math.round((subtotal - discountAmount + totalTax) * 100) / 100
+    let paidAtSale: number | null = null   // NULL = paid in full
+    let dueAmount = 0
+    if (payload.allow_due && payment_method !== 'pending') {
+      const split = splitPayment(finalTotal, Number(paid_amount))
+      if (split.due > 0.005) {
+        if (!customer || isWalkInCustomer(customer.customer_id, customer.customer_name)) {
+          return { success: false, message: 'Select the customer first — a remaining amount (due) must be against a named customer, not Walking Client.' }
+        }
+        paidAtSale = split.paid
+        dueAmount = split.due
+      }
+    }
+
     // ── 5. Fetch inventories ────────────────────────────────────────────────
     const inventories = await prisma.tbl_inventory.findMany({
       where: { product_id: { in: productIds }, shop_id: shopId },
@@ -151,13 +169,15 @@ export async function AddOrder(payload: OrderPayload) {
         customer_phone, customer_address, shipping_address,
         sub_total, discount, discount_amount, loyalty_points_redeemed, loyalty_discount_amount, total_tax, grand_total,
         payment_method, payment_ref, order_status, note, sales_person,
-        order_date, payment_account_id, payment_account_label, payment_txn_id
+        order_date, payment_account_id, payment_account_label, payment_txn_id,
+        paid_amount, due_amount
       ) VALUES (
         ${shopId}, ${orderNo}, ${orderNumber}, ${custId}, ${custName}, ${custEmail},
         ${custPhone}, ${custAddress}, ${custAddress},
         ${subtotal}, ${discount}, ${discountAmount}, ${pointsToDeduct}, ${loyaltyDiscountAmount}, 0, ${subtotal - discountAmount},
         ${payment_method}, ${sale_ref}, ${orderStatus}, ${saleNote}, ${sales_person || 'Unknown'},
-        ${orderDate}, ${paymentAccountId}, ${paymentAccountText}, ${paymentTxnId}
+        ${orderDate}, ${paymentAccountId}, ${paymentAccountText}, ${paymentTxnId},
+        ${paidAtSale}, ${dueAmount}
       )
     `
 
@@ -239,8 +259,11 @@ export async function AddOrder(payload: OrderPayload) {
       sub_total:       Number(order.sub_total),
       discount:        Number(order.discount),
       discount_amount: Number(order.discount_amount),
+      loyalty_discount_amount: Number(order.loyalty_discount_amount ?? 0),
       total_tax:       Number(order.total_tax),
       grand_total:     Number(order.grand_total),
+      paid_amount:     order.paid_amount === null ? null : Number(order.paid_amount),
+      due_amount:      Number(order.due_amount),
       order_date:      order.order_date.toISOString(),
       details: order.details.map((d: any) => ({
         ...d,
@@ -261,7 +284,7 @@ export async function AddOrder(payload: OrderPayload) {
       action: 'sale.create',
       entityType: 'order',
       entityId: order.order_id,
-      description: `Sale #${orderNo} — ${cart.length} item(s), total ${(subtotal - discountAmount).toFixed(2)}, payment: ${payment_method}`,
+      description: `Sale #${orderNo} — ${cart.length} item(s), total ${(subtotal - discountAmount).toFixed(2)}, payment: ${payment_method}${dueAmount > 0 ? `, paid ${paidAtSale?.toFixed(2)}, due ${dueAmount.toFixed(2)}` : ''}`,
       shopIdOverride: shopId,
     })
 
@@ -301,9 +324,12 @@ export async function AddOrder(payload: OrderPayload) {
       invoice: serializedInvoice,
       loyalty_points_awarded: loyaltyAwarded,
       loyalty_points_redeemed: pointsToDeduct,
+      due_amount: dueAmount,
       message: payment_method === 'pending'
         ? 'Order saved as pending'
-        : 'Order completed successfully',
+        : dueAmount > 0
+          ? `Order completed — ${dueAmount.toFixed(2)} left as due on ${customer?.customer_name}`
+          : 'Order completed successfully',
     }
   } catch (err: any) {
     console.error('❌ AddOrder error:', err.message)

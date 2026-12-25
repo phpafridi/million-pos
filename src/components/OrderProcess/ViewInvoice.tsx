@@ -12,6 +12,8 @@ import { useSession } from 'next-auth/react'
 import { hasPermission } from '@/lib/clientPermissions'
 import { paidShare } from '@/lib/refundMath'
 import PrintReceipt from '../Print/PrintReceipt'
+import DueBox from '../dues/DueBox'
+import type { DueDetail } from '../dues/actions/DueActions'
 
 type OrderDetail = {
   product_id: number
@@ -93,6 +95,9 @@ export default function ViewInvoice({ id, isOrder }: Props) {
   const [returns, setReturns] = useState<ReturnRecord[]>([])
   const [showReturnInvoice, setShowReturnInvoice] = useState<ReturnRecord | null>(null)
   const [allProducts, setAllProducts] = useState<AllProduct[]>([])
+  // Part-paid sale: what was paid and what is still due (null = paid in full)
+  const [dueInfo, setDueInfo] = useState<DueDetail | null>(null)
+  const [dueKey, setDueKey] = useState(0)
   const orderId = Number(id)
 
   const getDisplayQuantity = (detail: OrderDetail) => {
@@ -427,6 +432,12 @@ export default function ViewInvoice({ id, isOrder }: Props) {
                             {(refundedAmount > 0 || exchanges.length > 0) && (
                               <tr style={{ borderTop: '2px solid #eee' }}><td><strong>Net Total</strong></td><td className="text-right"><strong style={{ fontSize: 16 }}>{netAfterRefund.toFixed(2)}</strong></td></tr>
                             )}
+                            {dueInfo && dueInfo.paid_at_start !== null && (
+                              <>
+                                <tr><td>Paid</td><td className="text-right">{(dueInfo.paid_at_start + dueInfo.received_later).toFixed(2)}</td></tr>
+                                <tr><td style={{ color: dueInfo.due > 0 ? '#b45309' : '#15803d' }}><strong>Balance Due</strong></td><td className="text-right" style={{ color: dueInfo.due > 0 ? '#b45309' : '#15803d' }}><strong style={{ fontSize: 16 }}>{dueInfo.due > 0 ? dueInfo.due.toFixed(2) : 'Paid'}</strong></td></tr>
+                              </>
+                            )}
                           </tbody>
                         </table>
                       </div>
@@ -453,6 +464,10 @@ export default function ViewInvoice({ id, isOrder }: Props) {
             </div>
           </div>
         </section>
+      </div>
+
+      <div className="container-fluid">
+        <DueBox kind="customer" id={orderId} number={order.order_no} refreshKey={dueKey} onChange={setDueInfo} />
       </div>
 
       {returns.length > 0 && (
@@ -508,11 +523,13 @@ export default function ViewInvoice({ id, isOrder }: Props) {
           orderDetails={rawDetails}
           allProducts={allProducts}
           paidShare={refundShare}
+          dueAmount={dueInfo?.due ?? 0}
           processedBy={session?.user?.name || session?.user?.email || 'Staff'}
           onClose={() => setShowReturnModal(false)}
           onSuccess={async () => {
             setShowReturnModal(false)
             await loadReturns()
+            setDueKey(k => k + 1)
             const o = await FetchOrderById(orderId)
             if (o) setOrder((prev) => prev ? { ...prev, order_status: o.order_status } : prev)
           }}
@@ -562,7 +579,8 @@ export default function ViewInvoice({ id, isOrder }: Props) {
         subtotal={order.sub_total}
         discount={order.discount_amount}
         grandTotal={order.grand_total}
-        paidAmount={order.payment_method === 'pending' ? 0 : order.grand_total}
+        paidAmount={dueInfo && dueInfo.paid_at_start !== null ? dueInfo.paid_at_start + dueInfo.received_later : order.payment_method === 'pending' ? 0 : order.grand_total}
+        balanceDue={dueInfo && dueInfo.paid_at_start !== null ? dueInfo.due : undefined}
         changeAmount={0}
         orderNo={order.order_no}
         orderDate={order.datetime}

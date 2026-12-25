@@ -111,6 +111,7 @@ export default function Navigation() {
     '/dashboard/reports/stock-report',
     'Expenses',
     '/dashboard/expenses', // view only for Head Office
+    '/dashboard/dues',     // view only for Head Office
     '/dashboard/reports/all-shops',
     '/dashboard/reports/stock-comparison',
     '/dashboard/reports/activity-log',
@@ -342,6 +343,11 @@ export default function Navigation() {
       {/* Expenses */}
       {hasRole('/dashboard/expenses') && (
         <NavLink href="/dashboard/expenses" icon={<i className="fa fa-money"></i>} label="Expenses" />
+      )}
+
+      {/* Dues — what customers owe and what is owed to suppliers */}
+      {hasRole('/dashboard/dues') && (
+        <NavLink href="/dashboard/dues" icon={<i className="fa fa-balance-scale"></i>} label="Dues" />
       )}
 
       {hasRole('Ledger') && (

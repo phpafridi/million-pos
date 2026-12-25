@@ -176,6 +176,11 @@ export default function ManageInvoice() {
                               </span>
                             </div>
                           )}
+                          {inv.order.due_amount > 0 && (
+                            <div style={{ marginTop: 2 }}><span title="Still owed by the customer" style={{ fontSize: 10.5, fontWeight: 700, color: '#b45309', background: '#fff7ed', border: '1px solid #fdba74', borderRadius: 8, padding: '0 6px', whiteSpace: 'nowrap' }}>
+                              Due {currency} {inv.order.due_amount.toFixed(2)}
+                            </span></div>
+                          )}
                           {(inv.order.exchange_discount > 0 || Math.abs(inv.order.exchange_diff) > 0.005) && (
                             <div style={{ fontSize: 11, marginTop: 2, color: '#5b21b6' }}>
                               exchange {inv.order.exchange_diff >= 0 ? '+' : ''}{inv.order.exchange_diff.toFixed(2)}{inv.order.exchange_discount > 0 ? ` (discount ${inv.order.exchange_discount.toFixed(2)})` : ''}
